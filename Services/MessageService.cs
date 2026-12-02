@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -16,19 +16,22 @@ namespace SankalpAPI.Services
         private readonly ILogger<MessageService> _logger;
         private readonly ExceptionLogging _exceptionLogging;
         private readonly BroadcastAttachmentStorageService _attachmentStorage;
+        private readonly ICampaignRepository _campaignRepository;
 
         public MessageService(
             IMessageRepository messageRepository,
             IPortalRepository portalRepository,
             ILogger<MessageService> logger,
             ExceptionLogging exceptionLogging,
-            BroadcastAttachmentStorageService attachmentStorage)
+            BroadcastAttachmentStorageService attachmentStorage,
+            ICampaignRepository campaignRepository)
         {
             _messageRepository = messageRepository;
             _portalRepository = portalRepository;
             _logger = logger;
             _exceptionLogging = exceptionLogging;
             _attachmentStorage = attachmentStorage;
+            _campaignRepository = campaignRepository;
         }
 
         public async Task<GetUnsyncedMessagesResponse> GetUnsyncedMessagesAsync(GetUnsyncedMessagesRequest request)
@@ -235,7 +238,7 @@ namespace SankalpAPI.Services
         {
             try
             {
-                var list = await _messageRepository.GetBroadcastMessagesAsync(request.DeviceID);
+                var list = await _messageRepository.GetBroadcastMessagesAsync(request);
 
                 if (list == null || list.Count == 0)
                 {
@@ -801,6 +804,93 @@ namespace SankalpAPI.Services
             }
         }
 
+        public async Task<UpdateBroadcastStatusResponse> UpdateBroadcastDeletedAsync(UpdateBroadcastDeletedRequest request)
+        {
+            if (request == null)
+            {
+                return new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = 400,
+                    Message = "Invalid request payload."
+                };
+            }
+
+            if (request.Bmsg_id <= 0)
+            {
+                return new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = 400,
+                    Message = "A valid Bmsg_id greater than 0 is required."
+                };
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.DeletedBy))
+            {
+                request.DeletedBy = DecryptIfNeeded(request.DeletedBy, request.ClientKey);
+            }
+
+            try
+            {
+                bool exists = await _messageRepository.BroadcastMessageExistsAsync(request.Bmsg_id);
+                if (!exists)
+                {
+                    return new UpdateBroadcastStatusResponse
+                    {
+                        Status = false,
+                        StatusCode = 404,
+                        Bmsg_id = request.Bmsg_id,
+                        Message = $"Broadcast message with ID {request.Bmsg_id} was not found."
+                    };
+                }
+
+                int rowsAffected = await _messageRepository.UpdateBroadcastDeletedStatusAsync(
+                    request.Bmsg_id,
+                    request.IsDeleted,
+                    request.DeletedBy,
+                    request.DeletedIP);
+
+                if (rowsAffected > 0)
+                {
+                    _logger.LogInformation("Broadcast message {Bmsg_id} IsDeleted updated to {IsDeleted} by {DeletedBy} (IP: {DeletedIP})",
+                        request.Bmsg_id, request.IsDeleted, request.DeletedBy ?? "Unknown", request.DeletedIP ?? "Unknown");
+
+                    return new UpdateBroadcastStatusResponse
+                    {
+                        Status = true,
+                        StatusCode = 200,
+                        Bmsg_id = request.Bmsg_id,
+                        IsDeleted = request.IsDeleted,
+                        Message = request.IsDeleted
+                            ? "Broadcast message marked as deleted successfully."
+                            : "Broadcast message restored successfully."
+                    };
+                }
+
+                return new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = 500,
+                    Bmsg_id = request.Bmsg_id,
+                    Message = "Unable to update deletion status. Refresh the grid and try again."
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error updating IsDeleted status for broadcast message {Bmsg_id}", request.Bmsg_id);
+                _exceptionLogging.SendErrorToText(ex);
+
+                return new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = 500,
+                    Bmsg_id = request.Bmsg_id,
+                    Message = "An error occurred while updating the deletion status."
+                };
+            }
+        }
+
         public async Task<InsertInterestWiseMessageResponse> InsertInterestWiseMessageAsync(InsertInterestWiseMessageRequest request)
         {
             if (request == null)
@@ -930,6 +1020,98 @@ namespace SankalpAPI.Services
             catch
             {
                 return text;
+            }
+        }
+    
+        public async Task<UpdateBroadcastStatusResponse> UpdateBroadcastActiveAsync(UpdateBroadcastActiveRequest request)
+        {
+            if (request == null || request.BmsgId <= 0)
+            {
+                return new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = StatusCodes.Status400BadRequest,
+                    Message = "Valid BmsgId is required."
+                };
+            }
+
+            try
+            {
+                int rows = await _messageRepository.UpdateBroadcastActiveStatusAsync(request.BmsgId, request.IsActive, request.UpdatedBy);
+                if (rows > 0)
+                {
+                    return new UpdateBroadcastStatusResponse
+                    {
+                        Status = true,
+                        Message = $"Broadcast notice active status updated to {request.IsActive}.",
+                        Bmsg_id = request.BmsgId,
+                        IsActive = request.IsActive
+                    };
+                }
+
+                return new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = StatusCodes.Status404NotFound,
+                    Message = $"Broadcast message with ID {request.BmsgId} not found."
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error updating broadcast active status for Bmsg_id {BmsgId}", request.BmsgId);
+                _exceptionLogging.SendErrorToText(ex);
+                return new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = StatusCodes.Status500InternalServerError,
+                    Message = "An error occurred while updating active status."
+                };
+            }
+        }
+
+        public async Task<UpdateBroadcastStatusResponse> UpdateBroadcastValidityAsync(UpdateBroadcastValidityRequest request)
+        {
+            if (request == null || request.BmsgId <= 0 || request.ValidityInMinutes <= 0)
+            {
+                return new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = StatusCodes.Status400BadRequest,
+                    Message = "Valid BmsgId and ValidityInMinutes > 0 are required."
+                };
+            }
+
+            try
+            {
+                int rows = await _messageRepository.UpdateBroadcastValidityAsync(request.BmsgId, request.ValidityInMinutes, request.UpdatedBy);
+                if (rows > 0)
+                {
+                    return new UpdateBroadcastStatusResponse
+                    {
+                        Status = true,
+                        Message = $"Broadcast validity updated to {request.ValidityInMinutes} minutes.",
+                        Bmsg_id = request.BmsgId,
+                        ValidityInMinutes = request.ValidityInMinutes
+                    };
+                }
+
+                return new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = StatusCodes.Status404NotFound,
+                    Message = $"Broadcast message with ID {request.BmsgId} not found."
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error updating validity for Bmsg_id {BmsgId}", request.BmsgId);
+                _exceptionLogging.SendErrorToText(ex);
+                return new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = StatusCodes.Status500InternalServerError,
+                    Message = "An error occurred while updating validity."
+                };
             }
         }
     }

@@ -1133,7 +1133,7 @@ namespace SankalpAPI.Repository
         {
             const string query = @"
                 SELECT Bmsg_id, message_head, message_body, validity_in_minutes, is_active, 
-                       photo1path, photo2path, videopath, documentpath, entryby, entrydate, 
+                       photo1path, photo2path, videopath, documentpath, audiopath, entryby, entrydate, 
                        updatedby, updateddate, IsSynced, IsDeleted, IsVerified, IsApproved
                 FROM dbo.tbl_BroadCastMessage
                 WHERE Bmsg_id = @Bmsg_id;";
@@ -1154,6 +1154,7 @@ namespace SankalpAPI.Repository
                 photo2path = SafeString(row, "photo2path"),
                 videopath = SafeString(row, "videopath"),
                 documentpath = SafeString(row, "documentpath"),
+                audiopath = SafeString(row, "audiopath"),
                 EntryBy = SafeString(row, "entryby"),
                 EntryDate = SafeNullableDateTime(row, "entrydate"),
                 UpdatedBy = SafeString(row, "updatedby"),

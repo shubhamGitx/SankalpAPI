@@ -323,6 +323,144 @@ namespace SankalpAPI.Controllers
         }
 
         /// <summary>
+        /// Updates the deletion status (IsDeleted='Y') of a broadcast message in tbl_BroadCastMessage.
+        /// </summary>
+        /// <remarks>
+        /// Sample Request:
+        /// 
+        ///     POST /api/Message/IsDelete
+        ///     {
+        ///       "Bmsg_id": 101,
+        ///       "IsDeleted": true,
+        ///       "DeletedBy": "Admin",
+        ///       "DeletedIP": "10.133.20.147"
+        ///     }
+        /// </remarks>
+       
+        [HttpPost("IsDelete")]
+        [HttpPost("IsDeleted")]
+        [Consumes("application/json")]
+        [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status404NotFound)]
+        [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status500InternalServerError)]
+        public async Task<IActionResult> IsDelete([FromBody] UpdateBroadcastDeletedRequest request)
+        {
+            if (request == null)
+            {
+                return BadRequest(new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = StatusCodes.Status400BadRequest,
+                    Message = "Invalid request payload."
+                });
+            }
+
+            if (request.Bmsg_id <= 0)
+            {
+                return BadRequest(new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = StatusCodes.Status400BadRequest,
+                    Message = "A valid Bmsg_id greater than 0 is required."
+                });
+            }
+
+            string headerUserId = Request.Headers["X-User-Id"].ToString();
+            if (!string.IsNullOrWhiteSpace(headerUserId)) request.DeletedBy = headerUserId;
+            if (string.IsNullOrWhiteSpace(request.DeletedIP))
+            {
+                request.DeletedIP = HttpContext.Connection.RemoteIpAddress?.ToString();
+            }
+
+            var result = await _messageService.UpdateBroadcastDeletedAsync(request);
+
+            if (!result.Status)
+            {
+                if (result.StatusCode == StatusCodes.Status404NotFound)
+                {
+                    return NotFound(result);
+                }
+
+                if (result.StatusCode == StatusCodes.Status400BadRequest)
+                {
+                    return BadRequest(result);
+                }
+
+                return StatusCode(StatusCodes.Status500InternalServerError, result);
+            }
+
+            return Ok(result);
+        }
+
+        /// <summary>
+        /// Toggles or updates the active status (is_active = 'Y' | 'N') of a broadcast message.
+        /// </summary>
+        [HttpPost("ToggleActive")]
+        [HttpPost("UpdateActiveStatus")]
+        [Consumes("application/json")]
+        [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> ToggleActive([FromBody] UpdateBroadcastActiveRequest request)
+        {
+            if (request == null || request.BmsgId <= 0)
+            {
+                return BadRequest(new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = StatusCodes.Status400BadRequest,
+                    Message = "Valid BmsgId greater than 0 is required."
+                });
+            }
+
+            string headerUserId = Request.Headers["X-User-Id"].ToString();
+            if (!string.IsNullOrWhiteSpace(headerUserId)) request.UpdatedBy = headerUserId;
+
+            var result = await _messageService.UpdateBroadcastActiveAsync(request);
+            if (!result.Status)
+            {
+                if (result.StatusCode == StatusCodes.Status404NotFound) return NotFound(result);
+                return BadRequest(result);
+            }
+
+            return Ok(result);
+        }
+
+        /// <summary>
+        /// Updates the validity in minutes of a broadcast message.
+        /// </summary>
+        [HttpPost("UpdateValidity")]
+        [Consumes("application/json")]
+        [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> UpdateValidity([FromBody] UpdateBroadcastValidityRequest request)
+        {
+            if (request == null || request.BmsgId <= 0 || request.ValidityInMinutes <= 0)
+            {
+                return BadRequest(new UpdateBroadcastStatusResponse
+                {
+                    Status = false,
+                    StatusCode = StatusCodes.Status400BadRequest,
+                    Message = "Valid BmsgId and ValidityInMinutes > 0 are required."
+                });
+            }
+
+            string headerUserId = Request.Headers["X-User-Id"].ToString();
+            if (!string.IsNullOrWhiteSpace(headerUserId)) request.UpdatedBy = headerUserId;
+
+            var result = await _messageService.UpdateBroadcastValidityAsync(request);
+            if (!result.Status)
+            {
+                if (result.StatusCode == StatusCodes.Status404NotFound) return NotFound(result);
+                return BadRequest(result);
+            }
+
+            return Ok(result);
+        }
+
+        /// <summary>
         /// Insert a new interest-wise message into tbl_Message (without using portal_id or mobile columns) via POST JSON body.
         /// Targeted to users based on a single interest_id.
         /// </summary>

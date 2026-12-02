@@ -187,6 +187,10 @@ namespace SankalpAPI.Model
     /// </summary>
     public class SankalpApplicantLookupRequest
     {
+        [JsonPropertyName("portal_id")]
+        [JsonProperty("portal_id")]
+        public long PortalId { get; set; }
+
         [JsonPropertyName("data")]
         [JsonProperty("data")]
         public string Data { get; set; } = string.Empty;

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -26,13 +26,13 @@ namespace SankalpAPI.Services
     /// </summary>
     public class ApplicantService : IApplicantService
     {
-        private const string SendOtpEndpoint = "/api/Sankalp/send-otp";
-        private const string VerifyOtpEndpoint = "/api/Sankalp/verify-otp";
-        private const string GetApplicantListEndpoint = "/api/Sankalp/GetApplicantList";
-        private const string GetApplicantFullDetailsEndpoint = "/api/Sankalp/GetApplicantDetails";
-        private const string GetBeneficiaryMessagesEndpoint = "/api/Beneficiary/Get_Beneficiary_Messages";
-        private const string Get_Beneficiary_Status = "/api/Beneficiary/Get_Beneficiary_Status";
-        private const string DefaultPortalUrl = "http://10.133.20.151/eLabharthi";
+        private const string SendOtpEndpoint = "/send-otp";
+        private const string VerifyOtpEndpoint = "/verify-otp";
+        private const string GetApplicantListEndpoint = "/GetApplicantList";
+        private const string GetApplicantFullDetailsEndpoint = "/GetApplicantDetails";
+        private const string GetBeneficiaryMessagesEndpoint = "/Get_Beneficiary_Messages";
+        private const string Get_Beneficiary_Status = "/Get_Beneficiary_Status";
+        private const string DefaultPortalUrl = "http://10.133.20.151/eLabharthi/api/Beneficiary";
         private const int DefaultTimeoutSeconds = 15;
         private const int OtpResendCooldownSeconds = 30;
         private const int MaxOtpRequestsPerWindow = 5;
@@ -195,7 +195,8 @@ namespace SankalpAPI.Services
                     ["portalId"] = Aes256CbcEncrypterApp.Encrypt(request.PortalId.ToString(System.Globalization.CultureInfo.InvariantCulture), aesKey),
                     ["mobile"] = Aes256CbcEncrypterApp.Encrypt(mobileNo, aesKey),
                     ["deviceId"] = Aes256CbcEncrypterApp.Encrypt(deviceId, aesKey),
-                    ["userType"] = Aes256CbcEncrypterApp.Encrypt(userType, aesKey)
+                    ["userType"] = Aes256CbcEncrypterApp.Encrypt(userType, aesKey),
+                    ["session"] = Aes256CbcEncrypterApp.Encrypt(session, aesKey)
                 };
 
                 string jsonContent = JsonConvert.SerializeObject(forwardPayload);
@@ -480,14 +481,7 @@ namespace SankalpAPI.Services
                 // If portal URL is unavailable, execute server-side OTP verification and tbl_map_user_portal mapping insertion
                 if (!IsPortalUrlAvailable(mapping.PortalUrl))
                 {
-                    return await VerifyOtpAndMapApplicantInternalAsync(
-                        mapping.PortalId,
-                        mobileNo,
-                        otp,
-                        deviceId,
-                        session,
-                        userType,
-                        cancellationToken);
+                    return await VerifyOtpAndMapApplicantInternalAsync(mapping.PortalId, mobileNo, otp, deviceId, session, userType, cancellationToken);
                 }
 
                 // 4. Extract list of a_Id(s) (Existing external portal flow unchanged)
@@ -583,7 +577,8 @@ namespace SankalpAPI.Services
                     ["clientKey"] = request.ClientKey,
                     ["otpId"] = Aes256CbcEncrypterApp.Encrypt(request.OtpId, clientKey),
                     ["otp"] = Aes256CbcEncrypterApp.Encrypt(otp, clientKey),
-                    ["mobileNo"] = Aes256CbcEncrypterApp.Encrypt(mobileNo, clientKey)
+                    ["mobileNo"] = Aes256CbcEncrypterApp.Encrypt(mobileNo, clientKey),
+                    ["userId"] = Aes256CbcEncrypterApp.Encrypt(userId ?? string.Empty, clientKey)
                 };
                 if (!request.OtpOnlyForward)
                 {
@@ -931,11 +926,7 @@ namespace SankalpAPI.Services
             }
         }
 
-        public Task<ApplicantResponse> GetApplicantListAsync(
-            SankalpApplicantLookupRequest request,
-            string? authToken,
-            string? authToken1,
-            CancellationToken cancellationToken = default) =>
+        public Task<ApplicantResponse> GetApplicantListAsync(SankalpApplicantLookupRequest request, string? authToken, string? authToken1, CancellationToken cancellationToken = default) =>
             ForwardSankalpApplicantLookupAsync(GetApplicantListEndpoint, request, authToken, authToken1, cancellationToken);
 
         public Task<ApplicantResponse> GetApplicantFullDetailsAsync(
@@ -945,12 +936,7 @@ namespace SankalpAPI.Services
             CancellationToken cancellationToken = default) =>
             ForwardSankalpApplicantLookupAsync(GetApplicantFullDetailsEndpoint, request, authToken, authToken1, cancellationToken);
 
-        private async Task<ApplicantResponse> ForwardSankalpApplicantLookupAsync(
-            string endpoint,
-            SankalpApplicantLookupRequest request,
-            string? authToken,
-            string? authToken1,
-            CancellationToken cancellationToken)
+        private async Task<ApplicantResponse> ForwardSankalpApplicantLookupAsync(string endpoint, SankalpApplicantLookupRequest request, string? authToken, string? authToken1, CancellationToken cancellationToken)
         {
             if (request == null || string.IsNullOrWhiteSpace(request.Data))
             {
@@ -972,15 +958,64 @@ namespace SankalpAPI.Services
                 };
             }
 
-            string baseUrl = _configuration["SankalpExternal:BaseUrl"]?.Trim() ?? string.Empty;
-            string targetUrl = BuildTargetUrl(baseUrl, endpoint);
-            if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var targetUri))
+            if (request.PortalId < 0)
             {
                 return new ApplicantResponse
                 {
                     Status = false,
-                    StatusCode = (int)HttpStatusCode.InternalServerError,
-                    Message = "Sankalp external API base URL is not configured."
+                    StatusCode = (int)HttpStatusCode.BadRequest,
+                    Message = "A valid portal_id is required.",
+                    Data = null
+                };
+            }
+
+            // Resolve portal information dynamically from database (mst_portal & tbl_map_user_portal)
+            var mapping = await ResolvePortalMappingAsync(request.PortalId, null);
+            if (mapping == null)
+            {
+                return new ApplicantResponse
+                {
+                    Status = false,
+                    StatusCode = (int)HttpStatusCode.NotFound,
+                    Message = $"Portal ID {request.PortalId} was not found in mst_portal.",
+                    Data = null
+                };
+            }
+
+            // Validate portal active state
+            if (!string.IsNullOrWhiteSpace(mapping.IsActive) &&
+                (mapping.IsActive.Equals("N", StringComparison.OrdinalIgnoreCase) || mapping.IsActive == "0"))
+            {
+                return new ApplicantResponse
+                {
+                    Status = false,
+                    StatusCode = (int)HttpStatusCode.BadRequest,
+                    Message = $"Portal '{mapping.PortalName}' (ID {mapping.PortalId}) is currently marked inactive.",
+                    Data = null
+                };
+            }
+
+            // Validate portal URL availability
+            if (!IsPortalUrlAvailable(mapping.PortalUrl))
+            {
+                return new ApplicantResponse
+                {
+                    Status = false,
+                    StatusCode = (int)HttpStatusCode.BadRequest,
+                    Message = $"Portal URL is not configured/available for portal '{mapping.PortalName}' (ID {mapping.PortalId}).",
+                    Data = null
+                };
+            }
+
+            string targetUrl = BuildTargetUrl(mapping.PortalUrl, endpoint);
+            if (string.IsNullOrWhiteSpace(targetUrl) || !Uri.TryCreate(targetUrl, UriKind.Absolute, out var targetUri))
+            {
+                return new ApplicantResponse
+                {
+                    Status = false,
+                    StatusCode = (int)HttpStatusCode.BadRequest,
+                    Message = $"Invalid portal URL configured for portal '{mapping.PortalName}': '{targetUrl}'",
+                    Data = null
                 };
             }
 
@@ -992,10 +1027,11 @@ namespace SankalpAPI.Services
                 httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                 httpRequest.Headers.TryAddWithoutValidation("authtoken", authToken.Trim());
                 httpRequest.Headers.TryAddWithoutValidation("authtoken1", authToken1.Trim());
-                httpRequest.Content = new StringContent(
-                    JsonConvert.SerializeObject(new { data = request.Data }),
-                    Encoding.UTF8,
-                    "application/json");
+                if (!string.IsNullOrWhiteSpace(mapping.Token))
+                {
+                    httpRequest.Headers.TryAddWithoutValidation("Authorization", $"Bearer {mapping.Token.Trim()}");
+                }
+                httpRequest.Content = new StringContent(JsonConvert.SerializeObject(new { data = request.Data }), Encoding.UTF8, "application/json");
 
                 using var response = await client.SendAsync(httpRequest, cancellationToken);
                 string responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -1004,7 +1040,7 @@ namespace SankalpAPI.Services
                 {
                     Status = response.IsSuccessStatusCode,
                     StatusCode = (int)response.StatusCode,
-                    Message = response.IsSuccessStatusCode ? "Success" : $"Sankalp API returned HTTP {(int)response.StatusCode}.",
+                    Message = response.IsSuccessStatusCode ? "Success" : $"Portal '{mapping.PortalName}' API returned HTTP {(int)response.StatusCode}.",
                     // Keep the external response exactly as received: it contains
                     // encrypted data and must not be decrypted or reshaped here.
                     Data = responseBody,
@@ -1013,12 +1049,22 @@ namespace SankalpAPI.Services
             }
             catch (TaskCanceledException)
             {
-                return new ApplicantResponse { Status = false, StatusCode = (int)HttpStatusCode.GatewayTimeout, Message = "Sankalp API timed out." };
+                return new ApplicantResponse
+                {
+                    Status = false,
+                    StatusCode = (int)HttpStatusCode.GatewayTimeout,
+                    Message = $"External portal API timed out for portal '{mapping.PortalName}'."
+                };
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Unable to call Sankalp applicant endpoint {Endpoint}", endpoint);
-                return new ApplicantResponse { Status = false, StatusCode = (int)HttpStatusCode.BadGateway, Message = "Unable to connect to Sankalp API." };
+                _logger.LogError(ex, "Unable to call external applicant endpoint {Endpoint} for portal ID {PortalId}", endpoint, request.PortalId);
+                return new ApplicantResponse
+                {
+                    Status = false,
+                    StatusCode = (int)HttpStatusCode.BadGateway,
+                    Message = $"Unable to connect to external portal API for portal '{mapping.PortalName}' ({ex.Message})"
+                };
             }
         }
 
@@ -1043,13 +1089,7 @@ namespace SankalpAPI.Services
         /// sends it via SMS gateway, and stores the hashed OTP bound to the registration attempt.
         /// Does not insert into tbl_map_user_portal at this stage.
         /// </summary>
-        private async Task<ApplicantResponse> InitiateOtpApplicantRegistrationAsync(
-            PortalUserMappingDto mapping,
-            string mobileNo,
-            string deviceId,
-            string session,
-            string userType,
-            CancellationToken cancellationToken)
+        private async Task<ApplicantResponse> InitiateOtpApplicantRegistrationAsync(PortalUserMappingDto mapping, string mobileNo, string deviceId, string session, string userType, CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(deviceId))
             {
@@ -1540,11 +1580,11 @@ namespace SankalpAPI.Services
             }
 
             // Strip any existing /api/Beneficiary suffix to avoid duplicate paths
-            int apiIndex = baseUrl.IndexOf("/api/Beneficiary", StringComparison.OrdinalIgnoreCase);
-            if (apiIndex >= 0)
-            {
-                baseUrl = baseUrl.Substring(0, apiIndex).TrimEnd('/');
-            }
+            //int apiIndex = baseUrl.IndexOf("/api/Beneficiary", StringComparison.OrdinalIgnoreCase);
+            //if (apiIndex >= 0)
+            //{
+            //    baseUrl = baseUrl.Substring(0, apiIndex).TrimEnd('/');
+            //}
 
             return $"{baseUrl}/{endpoint.TrimStart('/')}";
         }

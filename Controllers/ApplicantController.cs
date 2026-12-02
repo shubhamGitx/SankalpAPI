@@ -121,7 +121,7 @@ namespace SankalpAPI.Controllers
             var request = new VerifyOtpRequest
             {
                 Otp = input.Otp, OtpId = input.OtpId, ClientKey = input.ClientKey,
-                PortalId = input.PortalId, MobileNo = input.MobileNo, OtpOnlyForward = true
+                PortalId = input.PortalId, MobileNo = input.MobileNo, UserId = input.userId, OtpOnlyForward = true
             };
             var response = await _applicantService.VerifyOtpAsync(request, cancellationToken);
             CopyPortalHeaders(response);
@@ -151,11 +151,7 @@ namespace SankalpAPI.Controllers
             [FromHeader(Name = "authtoken1")] string? authToken1,
             CancellationToken cancellationToken)
         {
-            var response = await _applicantService.GetApplicantListAsync(
-                request,
-                authToken,
-                authToken1,
-                cancellationToken);
+            var response = await _applicantService.GetApplicantListAsync(request, authToken, authToken1, cancellationToken);
             CopyPortalHeaders(response);
             return PortalContent(response);
         }

@@ -288,65 +288,192 @@ namespace SankalpAPI.Repository
 
         public Task<List<BroadcastMessageDto>> GetBroadcastMessagesAsync(string deviceId)
         {
-            SqlParameter[] parameters;
+            return GetBroadcastMessagesAsync(new GetBroadCastMessageRequest { DeviceID = deviceId ?? string.Empty });
+        }
+
+        public Task<List<BroadcastMessageDto>> GetBroadcastMessagesAsync(GetBroadCastMessageRequest request)
+        {
+            request ??= new GetBroadCastMessageRequest();
             var list = new List<BroadcastMessageDto>();
+            var paramList = new List<SqlParameter>();
 
-            const string query = @"SELECT B.Portal_id, B.User_Type_ID, B.Bmsg_id, B.message_head, B.message_body, B.validity_in_minutes, B.is_active, B.photo1path, B.photo2path, B.videopath,
-                                 B.documentpath, B.audiopath, B.entryby, B.entrydate, B.updatedby, B.updateddate, B.IsSynced, B.IsDeleted, B.IsAllDistrict, B.MesgTypeID,
-                                 B.IsVerified, B.VerifiedBy, B.VerifiedDate, B.VerifiedIP, B.IsApproved, B.ApprovedBy, B.ApprovedDate, B.ApprovedIP
-                                 FROM   tbl_BroadCastMessage AS B                 
-                                 WHERE  (B.is_active IS NULL OR B.is_active = 'Y' OR B.is_active = '1')              
-                                 AND  (@p_device_id = '' OR B.Portal_id IS NULL OR EXISTS (SELECT 1 FROM   dbo.tbl_map_user_portal M WHERE  M.portal_id    = B.Portal_id AND  M.User_Type_ID = B.User_Type_ID 
-                                 AND  M.deviceid     = @p_device_id))                
-                                 AND  (@p_device_id = ''  OR ISNULL(B.IsAllDistrict, 'Y') = 'Y' OR EXISTS (SELECT 1 FROM   dbo.tbl_BroadCastMapDistrict D INNER JOIN 
-                                 dbo.tbl_map_user_portal   U ON U.deviceid = @p_device_id
-                                 WHERE  D.Bmsg_id = B.Bmsg_id 
-                                 AND  (D.district_code = U.district_code OR D.block_code    = U.block_code OR D.panchayatcode = U.panchayatcode)))
-                                 ORDER BY B.entrydate DESC, B.Bmsg_id DESC;";
+            string whereClause = " WHERE 1=1 ";
 
-            parameters = new SqlParameter[]
-               {
-                    new SqlParameter("@p_device_id", SqlDbType.NVarChar, 255) { Value = deviceId ?? string.Empty }
-               };
-
-            DataTable dt = _dataAccess.GetDataTable(query, parameters);
-
-            foreach (DataRow row in dt.Rows)
+            if (!request.IncludeDeleted)
             {
-                list.Add(new BroadcastMessageDto
+                whereClause += " AND ISNULL(B.IsDeleted, 'N') <> 'Y' ";
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.IsActive))
+            {
+                whereClause += " AND B.is_active = @p_is_active ";
+                paramList.Add(new SqlParameter("@p_is_active", SqlDbType.Char, 1) { Value = request.IsActive.Trim().ToUpperInvariant() });
+            }
+            else if (!string.IsNullOrWhiteSpace(request.DeviceID))
+            {
+                whereClause += " AND (B.is_active IS NULL OR B.is_active = 'Y' OR B.is_active = '1') ";
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.DeviceID))
+            {
+                whereClause += @" AND (B.Portal_id IS NULL OR EXISTS (SELECT 1 FROM dbo.tbl_map_user_portal M WHERE M.portal_id = B.Portal_id AND M.User_Type_ID = B.User_Type_ID AND M.deviceid = @p_device_id))
+                                  AND (ISNULL(B.IsAllDistrict, 'Y') = 'Y' 
+                                  OR EXISTS (SELECT 1 FROM dbo.tbl_BroadCastMapDistrict D INNER JOIN dbo.tbl_map_user_portal U ON U.deviceid = @p_device_id WHERE D.Bmsg_id = B.Bmsg_id AND (D.district_code = U.district_code OR D.block_code = U.block_code OR D.panchayatcode = U.panchayatcode))) ";
+                paramList.Add(new SqlParameter("@p_device_id", SqlDbType.NVarChar, 255) { Value = request.DeviceID.Trim() });
+            }
+
+            if (request.PortalId.HasValue && request.PortalId.Value > 0)
+            {
+                whereClause += " AND B.Portal_id = @p_portal_id ";
+                paramList.Add(new SqlParameter("@p_portal_id", SqlDbType.BigInt) { Value = request.PortalId.Value });
+            }
+
+            if (request.UserTypeId.HasValue && request.UserTypeId.Value > 0)
+            {
+                whereClause += " AND B.User_Type_ID = @p_user_type_id ";
+                paramList.Add(new SqlParameter("@p_user_type_id", SqlDbType.NVarChar, 50) { Value = request.UserTypeId.Value.ToString() });
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.Status))
+            {
+                string st = request.Status.Trim();
+                whereClause += @" AND (
+                    c.CampaignStatus = @p_status OR
+                    (@p_status = 'APPROVED' AND (B.IsApproved = 'Y' OR B.IsApproved = '1')) OR
+                    (@p_status = 'PENDING_APPROVAL' AND (B.IsVerified = 'Y' OR B.IsVerified = '1') AND ISNULL(B.IsApproved, 'N') <> 'Y') OR
+                    (@p_status = 'DRAFT' AND ISNULL(B.IsVerified, 'N') <> 'Y' AND ISNULL(B.IsApproved, 'N') <> 'Y')
+                ) ";
+                paramList.Add(new SqlParameter("@p_status", SqlDbType.NVarChar, 50) { Value = st });
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.SearchTerm))
+            {
+                whereClause += " AND (B.message_head LIKE '%' + @p_search + '%' OR B.message_body LIKE '%' + @p_search + '%' OR CAST(B.Bmsg_id AS NVARCHAR(20)) = @p_search) ";
+                paramList.Add(new SqlParameter("@p_search", SqlDbType.NVarChar, 255) { Value = request.SearchTerm.Trim() });
+            }
+
+            if (request.FromDate.HasValue)
+            {
+                whereClause += " AND B.entrydate >= @p_from_date ";
+                paramList.Add(new SqlParameter("@p_from_date", SqlDbType.DateTime) { Value = request.FromDate.Value });
+            }
+            if (request.ToDate.HasValue)
+            {
+                whereClause += " AND B.entrydate <= @p_to_date ";
+                paramList.Add(new SqlParameter("@p_to_date", SqlDbType.DateTime) { Value = request.ToDate.Value });
+            }
+
+            string query = $@"SELECT B.Portal_id, B.User_Type_ID, B.Bmsg_id, B.message_head, B.message_body, B.validity_in_minutes, B.is_active, B.photo1path, B.photo2path, B.videopath, B.documentpath,
+                                     B.audiopath, B.entryby, B.entrydate, B.updatedby, B.updateddate, B.IsSynced, B.IsDeleted, B.IsAllDistrict, B.MesgTypeID, B.IsVerified, B.VerifiedBy, B.VerifiedDate,
+                                     B.VerifiedIP, B.IsApproved, B.ApprovedBy, B.ApprovedDate, B.ApprovedIP,
+                                     p.portal_name, ut.User_Type_Name,
+                                     c.CampaignId, c.CampaignStatus, c.TargetScope, c.StartDate, c.EndDate, c.ScheduledSendTime,
+                                     ISNULL(c.TotalRecipientsTargeted, 0) AS TotalRecipientsTargeted,
+                                     ISNULL(c.TotalSentSuccess, 0) AS TotalSentSuccess,
+                                     ISNULL(c.TotalSentFailed, 0) AS TotalSentFailed,
+                                     ISNULL(c.TotalSkipped, 0) AS TotalSkipped,
+                                     c.RejectionReason, c.VerifiedRemarks, c.ApprovedRemarks
+                              FROM dbo.tbl_BroadCastMessage AS B
+                              LEFT JOIN dbo.mst_portal p ON B.Portal_id = p.portal_id
+                              LEFT JOIN dbo.UserType ut ON TRY_CAST(B.User_Type_ID AS BIGINT) = ut.User_Type_ID AND (B.Portal_id IS NULL OR ut.Portal_ID = B.Portal_id)
+                              LEFT JOIN dbo.tbl_MessageCampaign c ON c.Bmsg_id = B.Bmsg_id
+                              {whereClause}
+                              ORDER BY B.entrydate DESC, B.Bmsg_id DESC;";
+
+            DataTable dt = _dataAccess.GetDataTable(query, paramList.ToArray());
+
+            if (dt != null && dt.Rows.Count > 0)
+            {
+                foreach (DataRow row in dt.Rows)
                 {
-                    Bmsg_id = SafeLong(row, "Bmsg_id"),
-                    MesgTypeId = SafeNullableLong(row, "MesgTypeID"),
-                    MessageHead = SafeString(row, "message_head"),
-                    MessageBody = SafeString(row, "message_body"),
-                    ValidityInMinutes = SafeNullableShort(row, "validity_in_minutes", 60),
-                    IsActive = SafeString(row, "is_active") ?? "Y",
-                    PortalId = SafeNullableLong(row, "Portal_id"),
-                    UserTypeId = SafeString(row, "User_Type_ID"),
-                    photo1path = SafeString(row, "photo1path"),
-                    photo2path = SafeString(row, "photo2path"),
-                    videopath = SafeString(row, "videopath"),
-                    documentpath = SafeString(row, "documentpath"),
-                    audiopath = SafeString(row, "audiopath"),
-                    EntryBy = SafeString(row, "entryby"),
-                    EntryDate = SafeNullableDateTime(row, "entrydate"),
-                    UpdatedBy = SafeString(row, "updatedby"),
-                    UpdatedDate = SafeNullableDateTime(row, "updateddate"),
-                    IsSynced = SafeString(row, "IsSynced") ?? "N",
-                    IsDeleted = SafeString(row, "IsDeleted") ?? "N",
-                    MesgTypeID = SafeString(row, "MesgTypeID"),
-                    IsVerified = SafeNullableBool(row, "IsVerified"),
-                    VerifiedBy = SafeString(row, "VerifiedBy"),
-                    VerifiedDate = SafeNullableDateTime(row, "VerifiedDate"),
-                    VerifiedIP = SafeString(row, "VerifiedIP"),
-                    IsApproved = SafeNullableBool(row, "IsApproved"),
-                    ApprovedBy = SafeString(row, "ApprovedBy"),
-                    ApprovedDate = SafeNullableDateTime(row, "ApprovedDate"),
-                    ApprovedIP = SafeString(row, "ApprovedIP")
-                });
+                    list.Add(new BroadcastMessageDto
+                    {
+                        Bmsg_id = SafeLong(row, "Bmsg_id"),
+                        MesgTypeId = SafeNullableLong(row, "MesgTypeID"),
+                        MessageHead = SafeString(row, "message_head"),
+                        MessageBody = SafeString(row, "message_body"),
+                        ValidityInMinutes = SafeNullableShort(row, "validity_in_minutes", 60),
+                        IsActive = SafeString(row, "is_active") ?? "Y",
+                        PortalId = SafeNullableLong(row, "Portal_id"),
+                        UserTypeId = SafeString(row, "User_Type_ID"),
+                        photo1path = SafeString(row, "photo1path"),
+                        photo2path = SafeString(row, "photo2path"),
+                        videopath = SafeString(row, "videopath"),
+                        documentpath = SafeString(row, "documentpath"),
+                        audiopath = SafeString(row, "audiopath"),
+                        EntryBy = SafeString(row, "entryby"),
+                        EntryDate = SafeNullableDateTime(row, "entrydate"),
+                        UpdatedBy = SafeString(row, "updatedby"),
+                        UpdatedDate = SafeNullableDateTime(row, "updateddate"),
+                        IsSynced = SafeString(row, "IsSynced") ?? "N",
+                        IsDeleted = SafeString(row, "IsDeleted") ?? "N",
+                        MesgTypeID = SafeString(row, "MesgTypeID"),
+                        IsVerified = SafeNullableBool(row, "IsVerified"),
+                        VerifiedBy = SafeString(row, "VerifiedBy"),
+                        VerifiedDate = SafeNullableDateTime(row, "VerifiedDate"),
+                        VerifiedIP = SafeString(row, "VerifiedIP"),
+                        IsApproved = SafeNullableBool(row, "IsApproved"),
+                        ApprovedBy = SafeString(row, "ApprovedBy"),
+                        ApprovedDate = SafeNullableDateTime(row, "ApprovedDate"),
+                        ApprovedIP = SafeString(row, "ApprovedIP"),
+                        PortalName = SafeString(row, "portal_name"),
+                        UserTypeName = SafeString(row, "User_Type_Name"),
+                        CampaignId = SafeNullableLong(row, "CampaignId"),
+                        CampaignStatus = SafeString(row, "CampaignStatus") ?? (SafeNullableBool(row, "IsApproved") == true ? "APPROVED" : (SafeNullableBool(row, "IsVerified") == true ? "PENDING_APPROVAL" : "DRAFT")),
+                        TargetScope = SafeString(row, "TargetScope") ?? "ALL",
+                        StartDate = SafeNullableDateTime(row, "StartDate"),
+                        EndDate = SafeNullableDateTime(row, "EndDate"),
+                        ScheduledSendTime = SafeNullableDateTime(row, "ScheduledSendTime"),
+                        TotalRecipientsTargeted = SafeInt(row, "TotalRecipientsTargeted"),
+                        TotalSentSuccess = SafeInt(row, "TotalSentSuccess"),
+                        TotalSentFailed = SafeInt(row, "TotalSentFailed"),
+                        TotalSkipped = SafeInt(row, "TotalSkipped"),
+                        RejectionReason = SafeString(row, "RejectionReason"),
+                        VerifiedRemarks = SafeString(row, "VerifiedRemarks"),
+                        ApprovedRemarks = SafeString(row, "ApprovedRemarks")
+                    });
+                }
             }
 
             return Task.FromResult(list);
+        }
+
+        public Task<int> UpdateBroadcastActiveStatusAsync(long bmsgId, string isActive, string? updatedBy)
+        {
+            const string query = @"UPDATE dbo.tbl_BroadCastMessage
+                                   SET is_active = @is_active,
+                                       updatedby = @updated_by,
+                                       updateddate = GETDATE()
+                                   WHERE Bmsg_id = @bmsg_id;";
+
+            SqlParameter[] parameters =
+            {
+                new SqlParameter("@bmsg_id", SqlDbType.BigInt) { Value = bmsgId },
+                new SqlParameter("@is_active", SqlDbType.Char, 1) { Value = string.Equals(isActive, "Y", StringComparison.OrdinalIgnoreCase) ? "Y" : "N" },
+                new SqlParameter("@updated_by", SqlDbType.NVarChar, 255) { Value = string.IsNullOrWhiteSpace(updatedBy) ? "Admin" : updatedBy.Trim() }
+            };
+
+            int rowsAffected = _dataAccess.ExecuteSql(query, parameters);
+            return Task.FromResult(rowsAffected);
+        }
+
+        public Task<int> UpdateBroadcastValidityAsync(long bmsgId, short validityInMinutes, string? updatedBy)
+        {
+            const string query = @"UPDATE dbo.tbl_BroadCastMessage
+                                   SET validity_in_minutes = @validity_in_minutes,
+                                       updatedby = @updated_by,
+                                       updateddate = GETDATE()
+                                   WHERE Bmsg_id = @bmsg_id;";
+
+            SqlParameter[] parameters =
+            {
+                new SqlParameter("@bmsg_id", SqlDbType.BigInt) { Value = bmsgId },
+                new SqlParameter("@validity_in_minutes", SqlDbType.SmallInt) { Value = validityInMinutes },
+                new SqlParameter("@updated_by", SqlDbType.NVarChar, 255) { Value = string.IsNullOrWhiteSpace(updatedBy) ? "Admin" : updatedBy.Trim() }
+            };
+
+            int rowsAffected = _dataAccess.ExecuteSql(query, parameters);
+            return Task.FromResult(rowsAffected);
         }
 
         public async Task<int> ForwardDraftMessagesAsync(
@@ -544,13 +671,7 @@ namespace SankalpAPI.Repository
             string? documentPath,
             string? audioPath)
         {
-            const string query = @"UPDATE dbo.tbl_BroadCastMessage
-                                   SET photo1path = @photo1path,
-                                       photo2path = @photo2path,
-                                       videopath = @videopath,
-                                       documentpath = @documentpath,
-                                       audiopath = @audiopath,
-                                       updateddate = GETDATE()
+            const string query = @"UPDATE dbo.tbl_BroadCastMessage SET photo1path = @photo1path, photo2path = @photo2path, videopath = @videopath, documentpath = @documentpath, audiopath = @audiopath, updateddate = GETDATE()
                                    WHERE Bmsg_id = @bmsg_id;";
             SqlParameter[] parameters =
             {
@@ -714,6 +835,37 @@ namespace SankalpAPI.Repository
             return Task.FromResult(rowsAffected);
         }
 
+
+        public Task<int> UpdateBroadcastDeletedStatusAsync(
+            long bmsgId,
+            bool isDeleted,
+            string? deletedBy,
+            string? deletedIp)
+        {
+            const string query = @"UPDATE dbo.tbl_BroadCastMessage
+                                   SET IsDeleted = @is_deleted,
+                                       is_active = CASE WHEN @is_deleted = 'Y' THEN 'N' ELSE is_active END,
+                                       updatedby = @deleted_by,
+                                       updateddate = GETDATE()
+                                   WHERE Bmsg_id = @bmsg_id;";
+
+            SqlParameter[] parameters =
+            {
+                new SqlParameter("@bmsg_id", SqlDbType.BigInt) { Value = bmsgId },
+                new SqlParameter("@is_deleted", SqlDbType.Char, 1) { Value = isDeleted ? "Y" : "N" },
+                new SqlParameter("@deleted_by", SqlDbType.NVarChar, 255)
+                {
+                    Value = string.IsNullOrWhiteSpace(deletedBy) ? "Admin" : deletedBy.Trim()
+                },
+                new SqlParameter("@deleted_ip", SqlDbType.NVarChar, 50)
+                {
+                    Value = string.IsNullOrWhiteSpace(deletedIp) ? DBNull.Value : deletedIp.Trim()
+                }
+            };
+
+            int rowsAffected = _dataAccess.ExecuteSql(query, parameters);
+            return Task.FromResult(rowsAffected);
+        }
         public Task<long> InsertInterestWiseMessageAsync(InsertInterestWiseMessageRequest request)
         {
             const string insertSql = @"INSERT INTO dbo.tbl_Message (
@@ -889,6 +1041,14 @@ namespace SankalpAPI.Repository
             }
 
             return Task.FromResult(list);
+        }
+
+        private static int SafeInt(DataRow row, string colName, int defaultVal = 0)
+        {
+            if (!row.Table.Columns.Contains(colName)) return defaultVal;
+            var val = row[colName];
+            if (val == null || val == DBNull.Value) return defaultVal;
+            return int.TryParse(val.ToString(), out int res) ? res : defaultVal;
         }
 
         private static long SafeLong(DataRow row, string colName, long defaultVal = 0)
