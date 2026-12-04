@@ -15,10 +15,12 @@ namespace SankalpAPI.Controllers
     public class GroupController : ControllerBase
     {
         private readonly GroupService _groupService;
+        private readonly AdminHierarchyService _hierarchy;
 
-        public GroupController(GroupService groupService)
+        public GroupController(GroupService groupService, AdminHierarchyService hierarchy)
         {
             _groupService = groupService;
+            _hierarchy = hierarchy;
         }
 
         [HttpGet("List")]
@@ -26,7 +28,14 @@ namespace SankalpAPI.Controllers
         [ProducesResponseType(typeof(GroupManagementResponse<GroupManagementListDto>), StatusCodes.Status500InternalServerError)]
         public async Task<IActionResult> List()
         {
+            var scopes = _hierarchy.GetScopes((string)HttpContext.Items["UserID"]!);
+            if (scopes.Count == 0) return StatusCode(403);
             var result = await _groupService.GetGroupManagementAsync();
+            if (result.Data != null && !scopes.Any(s => s.Role == "SUPER_ADMIN"))
+            {
+                result.Data.Groups = result.Data.Groups.Where(g => scopes.Any(s => s.PortalId == g.PortalId)).ToList();
+                result.Data.SubGroups = result.Data.SubGroups.Where(g => scopes.Any(s => s.PortalId == g.PortalId && (s.Role == "GROUP_ADMIN" || s.SubgroupId == g.Id))).ToList();
+            }
             return result.Status ? Ok(result) : StatusCode(StatusCodes.Status500InternalServerError, result);
         }
 
@@ -35,6 +44,7 @@ namespace SankalpAPI.Controllers
         [ProducesResponseType(typeof(GroupManagementResponse<GroupDto>), StatusCodes.Status400BadRequest)]
         public async Task<IActionResult> Create([FromBody] CreateGroupRequest request)
         {
+            if (!_hierarchy.GetScopes((string)HttpContext.Items["UserID"]!).Any(s => s.Role == "SUPER_ADMIN")) return StatusCode(403);
             if (request == null || !ModelState.IsValid)
             {
                 return BadRequest(new GroupManagementResponse<GroupDto>
@@ -63,6 +73,8 @@ namespace SankalpAPI.Controllers
                     Message = "Please provide valid subgroup details."
                 });
             }
+
+            if (!_hierarchy.GetScopes((string)HttpContext.Items["UserID"]!).Any(s => s.Role == "SUPER_ADMIN" || (s.Role == "GROUP_ADMIN" && s.PortalId == request.PortalId))) return StatusCode(403);
 
             var result = await _groupService.CreateSubGroupAsync(request);
             return result.Status

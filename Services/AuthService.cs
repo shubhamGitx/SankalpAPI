@@ -14,14 +14,16 @@ namespace SankalpAPI.Services
         //private readonly JwtTokenService _jwtTokenService;
         private readonly ClientTokenService _clientTokenService;
         private readonly IConfiguration _configuration;
+        private readonly AdminHierarchyService _hierarchy;
 
-        public AuthService(IAuthRepository authRepository, IClientTokenRepository clientTokenRepository, ClientTokenService clientTokenService, IConfiguration configuration)
+        public AuthService(IAuthRepository authRepository, IClientTokenRepository clientTokenRepository, ClientTokenService clientTokenService, IConfiguration configuration, AdminHierarchyService hierarchy)
         {
             _authRepository = authRepository;
             _clientTokenRepository = clientTokenRepository;
             //_jwtTokenService = jwtTokenService;
             _clientTokenService = clientTokenService;
             _configuration = configuration;
+            _hierarchy = hierarchy;
         }
 
         public async Task<LoginResponse> LoginAsync(LoginRequest request)
@@ -108,7 +110,8 @@ namespace SankalpAPI.Services
                 // Validate user against SQL Server
                 // --------------------------------------------------
 
-                UserDto? user = await _authRepository.LoginAsync(userId, password);
+                var managed = _hierarchy.Authenticate(userId, password);
+                UserDto? user = managed.Managed ? managed.User : await _authRepository.LoginAsync(userId, password);
 
                 if (user == null)
                 {

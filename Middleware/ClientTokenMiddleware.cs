@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using SankalpAPI.Interface;
 using SankalpAPI.Security;
+using SankalpAPI.Services;
 
 namespace SankalpAPI.Middleware
 {
@@ -15,7 +16,7 @@ namespace SankalpAPI.Middleware
             _logger = logger;
         }
 
-        public async Task InvokeAsync(HttpContext context, IClientTokenRepository tokenRepository)
+        public async Task InvokeAsync(HttpContext context, IClientTokenRepository tokenRepository, AdminHierarchyService hierarchy)
         {
             // Allow CORS preflight
             if (HttpMethods.IsOptions(context.Request.Method))
@@ -121,6 +122,24 @@ namespace SankalpAPI.Middleware
 
             // Store authenticated UserID
             context.Items["UserID"] = userId;
+
+            // Scoped administrators may only use endpoints that enforce their scope.
+            var scopes = hierarchy.GetScopes(userId);
+            var managedAccount = hierarchy.IsManagedAccount(userId);
+            if (managedAccount && scopes.Count == 0)
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new { message = "Administrator access is inactive." });
+                return;
+            }
+            if (managedAccount && !scopes.Any(s => s.Role == "SUPER_ADMIN") &&
+                !context.Request.Path.StartsWithSegments("/api/Group", StringComparison.OrdinalIgnoreCase) &&
+                !context.Request.Path.StartsWithSegments("/api/admin-hierarchy", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new { message = "This feature is not available for your administrator scope." });
+                return;
+            }
 
             // Continue request
             await _next(context);
