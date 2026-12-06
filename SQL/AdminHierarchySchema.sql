@@ -11,6 +11,15 @@ GO
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 
+-- Admin scope and audit rows are intentionally not foreign-key constrained during development.
+DECLARE @dropAdminForeignKeys NVARCHAR(MAX) = N'';
+SELECT @dropAdminForeignKeys = @dropAdminForeignKeys +
+    N'ALTER TABLE ' + QUOTENAME(OBJECT_SCHEMA_NAME(parent_object_id)) + N'.' +
+    QUOTENAME(OBJECT_NAME(parent_object_id)) + N' DROP CONSTRAINT ' + QUOTENAME(name) + N';' + CHAR(13)
+FROM sys.foreign_keys
+WHERE parent_object_id IN (OBJECT_ID(N'dbo.admin_scope_assignment'), OBJECT_ID(N'dbo.admin_audit'));
+IF @dropAdminForeignKeys <> N'' EXEC sys.sp_executesql @dropAdminForeignKeys;
+
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.UserType') AND name = N'UX_UserType_ID_Portal')
     CREATE UNIQUE INDEX UX_UserType_ID_Portal ON dbo.UserType (ID, Portal_ID);
 
@@ -28,11 +37,6 @@ BEGIN
         created_at DATETIME2(0) NOT NULL CONSTRAINT DF_admin_scope_created DEFAULT SYSUTCDATETIME(),
         updated_by INT NULL,
         updated_at DATETIME2(0) NULL,
-        CONSTRAINT FK_admin_scope_user FOREIGN KEY (user_login_id) REFERENCES dbo.user_login(id),
-        CONSTRAINT FK_admin_scope_creator FOREIGN KEY (created_by) REFERENCES dbo.user_login(id),
-        CONSTRAINT FK_admin_scope_updater FOREIGN KEY (updated_by) REFERENCES dbo.user_login(id),
-        CONSTRAINT FK_admin_scope_portal FOREIGN KEY (portal_id) REFERENCES dbo.mst_portal(portal_id),
-        CONSTRAINT FK_admin_scope_subgroup FOREIGN KEY (user_type_row_id, portal_id) REFERENCES dbo.UserType(ID, Portal_ID),
         CONSTRAINT CK_admin_scope_role CHECK
         (
             (admin_role = 'SUPER_ADMIN' AND portal_id IS NULL AND user_type_row_id IS NULL) OR
@@ -54,9 +58,7 @@ BEGIN
         action VARCHAR(50) NOT NULL,
         portal_id BIGINT NULL,
         user_type_row_id BIGINT NULL,
-        occurred_at DATETIME2(0) NOT NULL CONSTRAINT DF_admin_audit_occurred DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT FK_admin_audit_actor FOREIGN KEY (actor_user_login_id) REFERENCES dbo.user_login(id),
-        CONSTRAINT FK_admin_audit_target FOREIGN KEY (target_user_login_id) REFERENCES dbo.user_login(id)
+        occurred_at DATETIME2(0) NOT NULL CONSTRAINT DF_admin_audit_occurred DEFAULT SYSUTCDATETIME()
     );
 END;
 

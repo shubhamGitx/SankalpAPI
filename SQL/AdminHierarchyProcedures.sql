@@ -28,7 +28,7 @@ END;
 GO
 
 CREATE OR ALTER PROCEDURE dbo.sp_admin_create_account
-    @actor VARCHAR(100), @userid VARCHAR(15), @username VARCHAR(50),
+    @actor VARCHAR(100), @userid VARCHAR(20), @username VARCHAR(50),
     @password_hash NVARCHAR(500), @admin_role VARCHAR(20),
     @portal_id BIGINT, @user_type_row_id BIGINT = NULL
 AS
@@ -52,10 +52,10 @@ BEGIN
     BEGIN TRANSACTION;
     IF EXISTS (SELECT 1 FROM dbo.user_login WITH (UPDLOCK, HOLDLOCK) WHERE userid = @userid)
         THROW 50205, 'Login ID already exists.', 1;
-    INSERT INTO dbo.user_login(userid, username, [password], userrole, islock, created_date, createdby)
+    INSERT INTO dbo.user_login(userid, username, [password], userrole, islock, ischangepassword, created_date, createdby)
     VALUES (@userid, @username, @password_hash,
             CASE WHEN @admin_role = 'GROUP_ADMIN' THEN 'GADM' ELSE 'SADM' END,
-            'N', GETUTCDATE(), @actor);
+            'N', 'N', GETUTCDATE(), @actor);
     DECLARE @new_id INT = SCOPE_IDENTITY();
     INSERT INTO dbo.admin_scope_assignment(user_login_id, admin_role, portal_id, user_type_row_id, created_by)
     VALUES (@new_id, @admin_role, @portal_id, @user_type_row_id, @actor_id);

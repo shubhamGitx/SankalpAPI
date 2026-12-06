@@ -29,7 +29,8 @@ namespace SankalpAPI.Controllers
         public async Task<IActionResult> List()
         {
             var scopes = _hierarchy.GetScopes((string)HttpContext.Items["UserID"]!);
-            if (scopes.Count == 0) return StatusCode(403);
+            if (scopes.Count == 0)
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "The authenticated user has no active administrator scope." });
             var result = await _groupService.GetGroupManagementAsync();
             if (result.Data != null && !scopes.Any(s => s.Role == "SUPER_ADMIN"))
             {
