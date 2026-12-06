@@ -19,6 +19,8 @@ public record AdminAccountSummary(
     string? SubgroupName,
     bool IsActive,
     DateTime? CreatedAt);
+public record AdminCoordinatorOption(long OfficerId, string Ec, string OfficerName,
+    string? Designation, string? PlaceOfPosting, string? MobileNo, string? EmailAddress);
 
 public class AdminHierarchyService(clsDataAccess db)
 {
@@ -89,6 +91,20 @@ public class AdminHierarchyService(clsDataAccess db)
             r.IsNull("created_at") ? null : Convert.ToDateTime(r["created_at"]))).ToList();
     }
 
+    public List<AdminCoordinatorOption> GetCoordinators(long portalId)
+    {
+        var rows = db.GetDataTableWithProc("dbo.sp_admin_coordinators_for_portal", [
+            new SqlParameter("@portal_id", portalId)]);
+        return rows.Rows.Cast<DataRow>().Select(r => new AdminCoordinatorOption(
+            Convert.ToInt64(r["officer_id"]),
+            r["ec"].ToString() ?? "",
+            r["officer_name"].ToString() ?? "",
+            r.IsNull("designation") ? null : r["designation"].ToString(),
+            r.IsNull("place_of_posting") ? null : r["place_of_posting"].ToString(),
+            r.IsNull("mobile_no") ? null : r["mobile_no"].ToString(),
+            r.IsNull("email_address") ? null : r["email_address"].ToString())).ToList();
+    }
+
     public (bool Managed, UserDto? User) Authenticate(string userId, string password)
     {
         var table = db.GetDataTableWithProc("dbo.sp_admin_login_info", [new SqlParameter("@userid", userId)]);
@@ -112,6 +128,7 @@ public class AdminHierarchyService(clsDataAccess db)
             new SqlParameter("@actor", actor), new SqlParameter("@userid", request.UserId.Trim()),
             new SqlParameter("@username", request.UserId.Trim()), new SqlParameter("@password_hash", hash),
             new SqlParameter("@admin_role", request.Role), new SqlParameter("@portal_id", request.PortalId),
+            new SqlParameter("@coordinator_officer_id", request.CoordinatorOfficerId),
             new SqlParameter("@user_type_row_id", (object?)request.SubgroupId ?? DBNull.Value)]);
     }
 }
@@ -121,5 +138,6 @@ public class CreateAdminRequest
     [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(20, MinimumLength = 3)] public string UserId { get; set; } = "";
     [System.ComponentModel.DataAnnotations.Required] public string Role { get; set; } = "";
     [System.ComponentModel.DataAnnotations.Range(1, long.MaxValue)] public long PortalId { get; set; }
+    [System.ComponentModel.DataAnnotations.Range(1, long.MaxValue)] public long CoordinatorOfficerId { get; set; }
     public long? SubgroupId { get; set; }
 }

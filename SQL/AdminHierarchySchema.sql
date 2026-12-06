@@ -32,6 +32,7 @@ BEGIN
         admin_role VARCHAR(20) NOT NULL,
         portal_id BIGINT NULL,
         user_type_row_id BIGINT NULL,
+        coordinator_officer_id BIGINT NULL,
         is_active BIT NOT NULL CONSTRAINT DF_admin_scope_active DEFAULT (1),
         created_by INT NOT NULL,
         created_at DATETIME2(0) NOT NULL CONSTRAINT DF_admin_scope_created DEFAULT SYSUTCDATETIME(),
