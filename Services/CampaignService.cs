@@ -266,6 +266,9 @@ namespace SankalpAPI.Services
                 return (false, "Permission Denied: The campaign creator (Maker) is not permitted to approve their own campaign. Dual control requires an independent Approver.");
             }
 
+            if (string.Equals(existing.VerifiedBy, approvedBy, StringComparison.OrdinalIgnoreCase))
+                return (false, "The Checker and Approver must be different people.");
+
             // Sequential workflow: Must not bypass CKR verification!
             string currentStatus = CampaignStatusConsts.Normalize(existing.CampaignStatus);
             if (!string.Equals(currentStatus, CampaignStatusConsts.PendingApproval, StringComparison.OrdinalIgnoreCase))

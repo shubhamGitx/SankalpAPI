@@ -87,7 +87,7 @@ namespace SankalpAPI.Services
                 // AES decrypt UserID
                 // --------------------------------------------------
 
-                string userId = Aes256CbcEncrypterApp.Decrypt(request.UserID, clientKey);
+                string loginIdentifier = Aes256CbcEncrypterApp.Decrypt(request.UserID, clientKey).Trim();
 
                 // --------------------------------------------------
                 // STEP 3
@@ -96,7 +96,7 @@ namespace SankalpAPI.Services
 
                 string password = Aes256CbcEncrypterApp.Decrypt(request.Password, clientKey);
 
-                if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(password))
+                if (string.IsNullOrWhiteSpace(loginIdentifier) || string.IsNullOrWhiteSpace(password))
                 {
                     return new LoginResponse
                     {
@@ -109,6 +109,16 @@ namespace SankalpAPI.Services
                 // STEP 4
                 // Validate user against SQL Server
                 // --------------------------------------------------
+
+                string? userId = _authRepository.ResolveLoginIdentifier(loginIdentifier);
+                if (userId is null)
+                {
+                    return new LoginResponse
+                    {
+                        Status = false,
+                        Message = "Invalid User ID/contact number or password."
+                    };
+                }
 
                 var managed = _hierarchy.Authenticate(userId, password);
                 UserDto? user = managed.Managed ? managed.User : await _authRepository.LoginAsync(userId, password);

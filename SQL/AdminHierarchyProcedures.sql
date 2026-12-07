@@ -18,7 +18,7 @@ BEGIN
     WHERE l.userid = @userid AND a.is_active = 1
       AND (a.portal_id IS NULL OR p.is_active = 'Y')
       AND (a.user_type_row_id IS NULL OR u.IsActive = 'Y')
-      AND ISNULL(l.islock, 'N') <> 'Y';
+      AND ISNULL(UPPER(LTRIM(RTRIM(CONVERT(VARCHAR(10), l.islock)))), 'N') NOT IN ('Y', '1');
 END;
 GO
 
@@ -51,6 +51,9 @@ BEGIN
     WHERE a.portal_id = @portal_id
       AND UPPER(LTRIM(RTRIM(ISNULL(a.is_active, 'Y')))) IN ('Y', '1')
       AND UPPER(LTRIM(RTRIM(ISNULL(o.isActive, 'Y')))) = 'Y'
+      AND o.district_code = 230
+      AND UPPER(LTRIM(RTRIM(o.[type]))) = 'NICBSU'
+      AND o.designation_id NOT IN (9, 5, 7, 25)
     ORDER BY officer_name, officer_id;
 END;
 GO
@@ -64,12 +67,15 @@ BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
     DECLARE @actor_id INT;
-    SELECT @actor_id = id FROM dbo.user_login WHERE userid = @actor AND ISNULL(islock, 'N') <> 'Y';
+    SELECT @actor_id = id FROM dbo.user_login WHERE userid = @actor
+      AND ISNULL(UPPER(LTRIM(RTRIM(CONVERT(VARCHAR(10), islock)))), 'N') NOT IN ('Y', '1');
     IF @actor_id IS NULL THROW 50200, 'Not authorized.', 1;
     IF @admin_role NOT IN ('GROUP_ADMIN', 'SUBGROUP_ADMIN') THROW 50201, 'Invalid admin role.', 1;
     IF NOT EXISTS (SELECT 1 FROM dbo.mst_portal WHERE portal_id = @portal_id AND is_active = 'Y')
         THROW 50202, 'Active group not found.', 1;
-    IF NOT EXISTS
+    IF @admin_role = 'SUBGROUP_ADMIN' AND @coordinator_officer_id IS NULL
+        THROW 50206, 'A coordinator is required when creating a subgroup administrator.', 1;
+    IF @coordinator_officer_id IS NOT NULL AND NOT EXISTS
        (SELECT 1 FROM dbo.officer_group_assignment a
         JOIN dbo.nic_officer o ON o.officer_id = a.officer_id
         WHERE a.portal_id = @portal_id AND a.officer_id = @coordinator_officer_id
@@ -87,13 +93,19 @@ BEGIN
     BEGIN TRANSACTION;
     IF EXISTS (SELECT 1 FROM dbo.user_login WITH (UPDLOCK, HOLDLOCK) WHERE userid = @userid)
         THROW 50205, 'Login ID already exists.', 1;
-    INSERT INTO dbo.user_login(userid, username, [password], userrole, islock, ischangepassword, created_date, createdby)
+    INSERT INTO dbo.user_login(userid, username, [password], userrole, contactno, islock, ischangepassword, created_date, createdby)
     VALUES (@userid, @username, @password_hash,
             CASE WHEN @admin_role = 'GROUP_ADMIN' THEN 'GADM' ELSE 'SADM' END,
+            (SELECT mobile_no FROM dbo.nic_officer WHERE officer_id = @coordinator_officer_id),
             'N', 'N', GETUTCDATE(), @actor);
     DECLARE @new_id INT = SCOPE_IDENTITY();
     INSERT INTO dbo.admin_scope_assignment(user_login_id, admin_role, portal_id, user_type_row_id, coordinator_officer_id, created_by)
     VALUES (@new_id, @admin_role, @portal_id, @user_type_row_id, @coordinator_officer_id, @actor_id);
+    DECLARE @admin_assignment_id BIGINT = SCOPE_IDENTITY();
+    -- The group/subgroup admin account is the Approver for its own scope.
+    INSERT INTO dbo.message_workflow_assignment
+        (admin_assignment_id, user_login_id, workflow_role, created_by)
+    VALUES (@admin_assignment_id, @new_id, 'APR', @actor_id);
     INSERT INTO dbo.admin_audit(actor_user_login_id, target_user_login_id, action, portal_id, user_type_row_id)
     VALUES (@actor_id, @new_id, 'CREATE_ADMIN', @portal_id, @user_type_row_id);
     COMMIT TRANSACTION;

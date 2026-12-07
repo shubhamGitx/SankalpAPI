@@ -42,8 +42,7 @@ namespace SankalpAPI.Middleware
                 context.Request.Path.StartsWithSegments("/api/Applicant", StringComparison.OrdinalIgnoreCase) ||
                 context.Request.Path.StartsWithSegments("/api/Totp", StringComparison.OrdinalIgnoreCase) ||
                 context.Request.Path.StartsWithSegments("/api/Otp", StringComparison.OrdinalIgnoreCase) ||
-                context.Request.Path.StartsWithSegments("/api/devices", StringComparison.OrdinalIgnoreCase) ||
-                context.Request.Path.StartsWithSegments("/api/Message", StringComparison.OrdinalIgnoreCase))
+                context.Request.Path.StartsWithSegments("/api/devices", StringComparison.OrdinalIgnoreCase))
             {
                 await _next(context);
                 return;
@@ -125,7 +124,7 @@ namespace SankalpAPI.Middleware
 
             // Scoped administrators may only use endpoints that enforce their scope.
             var scopes = hierarchy.GetScopes(userId);
-            var managedAccount = hierarchy.IsManagedAccount(userId);
+            var managedAccount = hierarchy.IsManagedAdministrator(userId);
             if (managedAccount && scopes.Count == 0)
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -134,7 +133,10 @@ namespace SankalpAPI.Middleware
             }
             if (managedAccount && !scopes.Any(s => s.Role == "SUPER_ADMIN") &&
                 !context.Request.Path.StartsWithSegments("/api/Group", StringComparison.OrdinalIgnoreCase) &&
-                !context.Request.Path.StartsWithSegments("/api/admin-hierarchy", StringComparison.OrdinalIgnoreCase))
+                !context.Request.Path.StartsWithSegments("/api/admin-hierarchy", StringComparison.OrdinalIgnoreCase) &&
+                !context.Request.Path.StartsWithSegments("/api/Officers/coordinators", StringComparison.OrdinalIgnoreCase) &&
+                !context.Request.Path.StartsWithSegments("/api/MessageCampaign", StringComparison.OrdinalIgnoreCase) &&
+                !context.Request.Path.StartsWithSegments("/api/Message", StringComparison.OrdinalIgnoreCase))
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 await context.Response.WriteAsJsonAsync(new { message = "This feature is not available for your administrator scope." });

@@ -9,7 +9,6 @@ namespace SankalpAPI.Controllers
     [ApiController]
     [Route("api/[controller]")]
     [Produces("application/json")]
-    [AllowAnonymous]
     public class MessageController : ControllerBase
     {
         private readonly MessageService _messageService;
@@ -27,6 +26,7 @@ namespace SankalpAPI.Controllers
         [Consumes("application/json")]
         [ProducesResponseType(typeof(GetUnsyncedMessagesResponse), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(GetUnsyncedMessagesResponse), StatusCodes.Status400BadRequest)]
+        [AllowAnonymous]
         public async Task<IActionResult> GetUnsyncedMessages([FromBody] GetUnsyncedMessagesRequest request)
         {
             var response = await _messageService.GetUnsyncedMessagesAsync(request);
@@ -62,6 +62,7 @@ namespace SankalpAPI.Controllers
         /// </summary>
         [HttpPost("CreateNotification")]
         [Consumes("application/json")]
+        [AllowAnonymous]
         public async Task<IActionResult> CreateNotification([FromBody] CreateNotificationRequest request)
         {
             var result = await _messageService.CreateNotificationAsync(request);
@@ -73,6 +74,7 @@ namespace SankalpAPI.Controllers
         /// </summary>
         [HttpPost("MarkSynced")]
         [Consumes("application/json")]
+        [AllowAnonymous]
         public async Task<IActionResult> MarkSynced([FromBody] MarkSyncedRequest request)
         {
             var result = await _messageService.MarkMessagesAsSyncedAsync(request);
@@ -85,6 +87,7 @@ namespace SankalpAPI.Controllers
         /// </summary>
         [HttpPost("GetInterestWiseMessage")]
         [Consumes("application/json")]
+        [AllowAnonymous]
         public async Task<IActionResult> GetHistory([FromBody] GetMessageHistoryRequest request)
         {
             var result = await _messageService.GetMessageHistoryAsync(request);
@@ -96,6 +99,7 @@ namespace SankalpAPI.Controllers
         /// No request parameters required.
         /// </summary>
         [HttpPost("GetBroadCastMessage")]
+        [TypeFilter(typeof(BroadcastScopeFilter))]
         public async Task<IActionResult> GetBroadCastMessage([FromBody] GetBroadCastMessageRequest request)
         {
             var result = await _messageService.GetBroadcastMessagesAsync(request);
@@ -106,6 +110,7 @@ namespace SankalpAPI.Controllers
         /// Fetches the message types available when creating a broadcast notice.
         /// </summary>
         [HttpPost("GetMessageType")]
+        [TypeFilter(typeof(BroadcastScopeFilter))]
         public async Task<IActionResult> GetMessageType()
         {
             var result = await _messageService.GetMessageTypesAsync();
@@ -132,6 +137,7 @@ namespace SankalpAPI.Controllers
         [Consumes("application/json")]
         [ProducesResponseType(typeof(InsertBroadcastMessageResponse), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(InsertBroadcastMessageResponse), StatusCodes.Status400BadRequest)]
+        [TypeFilter(typeof(BroadcastScopeFilter))]
         public async Task<IActionResult> InsertBroadcastMessage([FromBody] InsertBroadcastMessageRequest request)
         {
             if (request == null)
@@ -158,6 +164,7 @@ namespace SankalpAPI.Controllers
         [RequestSizeLimit(55 * 1024 * 1024)]
         [ProducesResponseType(typeof(InsertBroadcastMessageResponse), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(InsertBroadcastMessageResponse), StatusCodes.Status400BadRequest)]
+        [TypeFilter(typeof(BroadcastScopeFilter))]
         public async Task<IActionResult> InsertBroadcastMessageWithAttachments(
             [FromForm] InsertBroadcastMessageWithAttachmentsRequest request,
             CancellationToken cancellationToken)
@@ -170,12 +177,13 @@ namespace SankalpAPI.Controllers
         [Consumes("application/json")]
         [ProducesResponseType(typeof(ForwardDraftMessagesResponse), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ForwardDraftMessagesResponse), StatusCodes.Status400BadRequest)]
+        [TypeFilter(typeof(BroadcastScopeFilter))]
         public async Task<IActionResult> ForwardDraftMessages([FromBody] ForwardDraftMessagesRequest? request)
         {
             request ??= new ForwardDraftMessagesRequest();
 
-            string headerRole = Request.Headers["X-User-Role"].ToString();
-            string headerUserId = Request.Headers["X-User-Id"].ToString();
+            string headerRole = HttpContext.Items["WorkflowRole"]?.ToString() ?? "";
+            string headerUserId = HttpContext.Items["UserID"]?.ToString() ?? "";
             if (!string.IsNullOrWhiteSpace(headerRole)) request.UserRole = headerRole;
             if (!string.IsNullOrWhiteSpace(headerUserId)) request.ActionBy = headerUserId;
             request.ActionIP = HttpContext.Connection.RemoteIpAddress?.ToString();
@@ -204,6 +212,7 @@ namespace SankalpAPI.Controllers
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status400BadRequest)]
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status500InternalServerError)]
+        [TypeFilter(typeof(BroadcastScopeFilter))]
         public async Task<IActionResult> IsVerified([FromBody] UpdateBroadcastVerifiedRequest request)
         {
             if (request == null)
@@ -226,7 +235,7 @@ namespace SankalpAPI.Controllers
                 });
             }
 
-            string headerUserId = Request.Headers["X-User-Id"].ToString();
+            string headerUserId = HttpContext.Items["UserID"]?.ToString() ?? "";
             if (!string.IsNullOrWhiteSpace(headerUserId)) request.VerifiedBy = headerUserId;
             if (string.IsNullOrWhiteSpace(request.VerifiedIP))
             {
@@ -273,6 +282,7 @@ namespace SankalpAPI.Controllers
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status400BadRequest)]
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status500InternalServerError)]
+        [TypeFilter(typeof(BroadcastScopeFilter))]
         public async Task<IActionResult> IsApproved([FromBody] UpdateBroadcastApprovedRequest request)
         {
             if (request == null)
@@ -295,7 +305,7 @@ namespace SankalpAPI.Controllers
                 });
             }
 
-            string headerUserId = Request.Headers["X-User-Id"].ToString();
+            string headerUserId = HttpContext.Items["UserID"]?.ToString() ?? "";
             if (!string.IsNullOrWhiteSpace(headerUserId)) request.ApprovedBy = headerUserId;
             if (string.IsNullOrWhiteSpace(request.ApprovedIP))
             {
@@ -344,6 +354,7 @@ namespace SankalpAPI.Controllers
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status400BadRequest)]
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status500InternalServerError)]
+        [TypeFilter(typeof(BroadcastScopeFilter))]
         public async Task<IActionResult> IsDelete([FromBody] UpdateBroadcastDeletedRequest request)
         {
             if (request == null)
@@ -366,7 +377,7 @@ namespace SankalpAPI.Controllers
                 });
             }
 
-            string headerUserId = Request.Headers["X-User-Id"].ToString();
+            string headerUserId = HttpContext.Items["UserID"]?.ToString() ?? "";
             if (!string.IsNullOrWhiteSpace(headerUserId)) request.DeletedBy = headerUserId;
             if (string.IsNullOrWhiteSpace(request.DeletedIP))
             {
@@ -402,6 +413,7 @@ namespace SankalpAPI.Controllers
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status400BadRequest)]
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status404NotFound)]
+        [TypeFilter(typeof(BroadcastScopeFilter))]
         public async Task<IActionResult> ToggleActive([FromBody] UpdateBroadcastActiveRequest request)
         {
             if (request == null || request.BmsgId <= 0)
@@ -414,7 +426,7 @@ namespace SankalpAPI.Controllers
                 });
             }
 
-            string headerUserId = Request.Headers["X-User-Id"].ToString();
+            string headerUserId = HttpContext.Items["UserID"]?.ToString() ?? "";
             if (!string.IsNullOrWhiteSpace(headerUserId)) request.UpdatedBy = headerUserId;
 
             var result = await _messageService.UpdateBroadcastActiveAsync(request);
@@ -435,6 +447,7 @@ namespace SankalpAPI.Controllers
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status400BadRequest)]
         [ProducesResponseType(typeof(UpdateBroadcastStatusResponse), StatusCodes.Status404NotFound)]
+        [TypeFilter(typeof(BroadcastScopeFilter))]
         public async Task<IActionResult> UpdateValidity([FromBody] UpdateBroadcastValidityRequest request)
         {
             if (request == null || request.BmsgId <= 0 || request.ValidityInMinutes <= 0)
@@ -447,7 +460,7 @@ namespace SankalpAPI.Controllers
                 });
             }
 
-            string headerUserId = Request.Headers["X-User-Id"].ToString();
+            string headerUserId = HttpContext.Items["UserID"]?.ToString() ?? "";
             if (!string.IsNullOrWhiteSpace(headerUserId)) request.UpdatedBy = headerUserId;
 
             var result = await _messageService.UpdateBroadcastValidityAsync(request);
@@ -482,6 +495,7 @@ namespace SankalpAPI.Controllers
         [Consumes("application/json")]
         [ProducesResponseType(typeof(InsertInterestWiseMessageResponse), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(InsertInterestWiseMessageResponse), StatusCodes.Status400BadRequest)]
+        [AllowAnonymous]
         public async Task<IActionResult> InsertInterestWiseMessage([FromBody] InsertInterestWiseMessageRequest request)
         {
             if (request == null)
@@ -509,6 +523,7 @@ namespace SankalpAPI.Controllers
         /// </summary>
         [HttpGet("GetInterestWiseMessages")]
         [HttpPost("GetInterestWiseMessages")]
+        [AllowAnonymous]
         public async Task<IActionResult> GetInterestWiseMessages([FromQuery] long? interestId = null)
         {
             var result = await _messageService.GetInterestWiseMessagesAsync(interestId);

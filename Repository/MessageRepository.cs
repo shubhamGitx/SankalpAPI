@@ -297,7 +297,8 @@ namespace SankalpAPI.Repository
             var list = new List<BroadcastMessageDto>();
             var paramList = new List<SqlParameter>();
 
-            string whereClause = " WHERE 1=1 ";
+            string whereClause = " WHERE dbo.fn_message_scope_access(@scope_actor, B.AdminAssignmentId, NULL) = 1 ";
+            paramList.Add(new SqlParameter("@scope_actor", request.ScopeActor));
 
             if (!request.IncludeDeleted)
             {
@@ -340,8 +341,8 @@ namespace SankalpAPI.Repository
                 whereClause += @" AND (
                     c.CampaignStatus = @p_status OR
                     (@p_status = 'APPROVED' AND (B.IsApproved = 'Y' OR B.IsApproved = '1')) OR
-                    (@p_status = 'PENDING_APPROVAL' AND (B.IsVerified = 'Y' OR B.IsVerified = '1') AND ISNULL(B.IsApproved, 'N') <> 'Y') OR
-                    (@p_status = 'DRAFT' AND ISNULL(B.IsVerified, 'N') <> 'Y' AND ISNULL(B.IsApproved, 'N') <> 'Y')
+                    (c.CampaignId IS NULL AND @p_status = 'PENDING_APPROVAL' AND (B.IsVerified = 'Y' OR B.IsVerified = '1') AND ISNULL(B.IsApproved, 'N') <> 'Y') OR
+                    (c.CampaignId IS NULL AND @p_status = 'DRAFT' AND ISNULL(B.IsVerified, 'N') <> 'Y' AND ISNULL(B.IsApproved, 'N') <> 'Y')
                 ) ";
                 paramList.Add(new SqlParameter("@p_status", SqlDbType.NVarChar, 50) { Value = st });
             }
@@ -595,9 +596,13 @@ namespace SankalpAPI.Repository
 
         public async Task<long> InsertBroadcastMessageAsync(InsertBroadcastMessageRequest request)
         {
-            const string insertSql = @"INSERT INTO dbo.tbl_BroadCastMessage (message_head, message_body, validity_in_minutes, is_active, Portal_id, User_Type_ID, photo1path, photo2path, videopath, documentpath, audiopath, MesgTypeID, entryby, entrydate, IsSynced, IsDeleted, IsAllDistrict)
+            const string insertSql = @"DECLARE @OwnerScope BIGINT;
+                SELECT @OwnerScope = w.admin_assignment_id FROM dbo.message_workflow_assignment w JOIN dbo.user_login l ON l.id = w.user_login_id
+                WHERE l.userid = @entryby AND w.workflow_role = 'MKR' AND w.is_active = 1 AND dbo.fn_message_scope_access(@entryby, w.admin_assignment_id, 'MKR') = 1;
+                IF @OwnerScope IS NULL THROW 50310, 'An active Maker assignment is required.', 1;
+                INSERT INTO dbo.tbl_BroadCastMessage (AdminAssignmentId, message_head, message_body, validity_in_minutes, is_active, Portal_id, User_Type_ID, photo1path, photo2path, videopath, documentpath, audiopath, MesgTypeID, entryby, entrydate, IsSynced, IsDeleted, IsAllDistrict)
                                        OUTPUT INSERTED.Bmsg_id
-                                       VALUES (@message_head, @message_body, @validity_in_minutes, @is_active, @portal_id, @user_type_id, @photo1path, @photo2path, @videopath, @documentpath, @audiopath, @mesg_type_id, @entryby, GETDATE(), 'N','N', @is_all_district);";
+                                       VALUES (@OwnerScope, @message_head, @message_body, @validity_in_minutes, @is_active, @portal_id, @user_type_id, @photo1path, @photo2path, @videopath, @documentpath, @audiopath, @mesg_type_id, @entryby, GETDATE(), 'N','N', @is_all_district);";
 
             string activeVal = string.IsNullOrWhiteSpace(request.IsActive) ? "Y" : request.IsActive.Trim().Substring(0, 1).ToUpperInvariant();
 

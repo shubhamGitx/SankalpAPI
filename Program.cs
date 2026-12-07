@@ -118,6 +118,7 @@ builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddScoped<DashboardService>();
 builder.Services.AddScoped<GroupService>();
 builder.Services.AddScoped<AdminHierarchyService>();
+builder.Services.AddScoped<MessageWorkflowAccess>();
 builder.Services.AddScoped<FcmMessageFactory>();
 builder.Services.AddScoped<IFcmNotificationService, FcmNotificationService>();
 builder.Services.AddScoped<IFirebaseNotificationService, FirebaseNotificationService>();
@@ -143,6 +144,7 @@ app.UseHttpsRedirection();
 
 app.UseCors("Angular");
 
+app.UseMiddleware<BroadcastAttachmentGuardMiddleware>();
 app.UseStaticFiles();
 
 app.UseRouting();

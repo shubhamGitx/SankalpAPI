@@ -12,19 +12,22 @@ namespace SankalpAPI.Controllers
     [ApiController]
     [Route("api/[controller]")]
     [Produces("application/json")]
-    [AllowAnonymous]
+    [TypeFilter(typeof(SankalpAPI.Services.CampaignScopeFilter))]
     public class MessageCampaignController : ControllerBase
     {
         private readonly ICampaignService _campaignService;
+        private readonly SankalpAPI.Services.MessageWorkflowAccess _access;
         private readonly IPortalRepository _portalRepository;
         private readonly IMasterDataService _masterDataService;
 
         public MessageCampaignController(
             ICampaignService campaignService,
+            SankalpAPI.Services.MessageWorkflowAccess access,
             IPortalRepository portalRepository,
             IMasterDataService masterDataService)
         {
             _campaignService = campaignService;
+            _access = access;
             _portalRepository = portalRepository;
             _masterDataService = masterDataService;
         }
@@ -36,21 +39,11 @@ namespace SankalpAPI.Controllers
                 return uidObj.ToString()!;
             }
 
-            if (Request.Headers.TryGetValue("X-User-Id", out var headerUser) && !string.IsNullOrWhiteSpace(headerUser))
-            {
-                return headerUser.ToString().Trim();
-            }
-
-            return !string.IsNullOrWhiteSpace(fallbackUserId) ? fallbackUserId.Trim() : "System";
+            return "";
         }
 
         private async Task<string?> GetCurrentUserRoleAsync(string? userId = null)
         {
-            if (Request.Headers.TryGetValue("X-User-Role", out var headerRole) && !string.IsNullOrWhiteSpace(headerRole))
-            {
-                return headerRole.ToString().Trim();
-            }
-
             string uid = !string.IsNullOrWhiteSpace(userId) ? userId : GetCurrentUserId();
             if (!string.IsNullOrWhiteSpace(uid) && !string.Equals(uid, "System", StringComparison.OrdinalIgnoreCase))
             {
@@ -377,11 +370,15 @@ namespace SankalpAPI.Controllers
         /// <summary>
         /// Helper: Get list of active portals for campaign targeting
         /// </summary>
+        [HttpGet("WorkflowContext")]
+        public IActionResult WorkflowContext() => Ok(new { status = true, data = _access.Scopes(GetCurrentUserId()) });
+
         [HttpGet("GetPortals")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         public async Task<IActionResult> GetPortals()
         {
-            var portals = await _portalRepository.GetActivePortalsAsync();
+            var scope = _access.RequireScope(GetCurrentUserId());
+            var portals = (await _portalRepository.GetActivePortalsAsync()).Where(p => !scope.PortalId.HasValue || p.PortalId == scope.PortalId).ToList();
             return Ok(new { status = true, data = portals });
         }
 
@@ -392,7 +389,9 @@ namespace SankalpAPI.Controllers
         [ProducesResponseType(StatusCodes.Status200OK)]
         public async Task<IActionResult> GetUserTypes(long portalId)
         {
-            var userTypes = await _portalRepository.GetUserTypeByIdAsync(portalId);
+            var scope = _access.RequireScope(GetCurrentUserId());
+            if (scope.PortalId.HasValue && scope.PortalId != portalId) return StatusCode(403);
+            var userTypes = (await _portalRepository.GetUserTypeByIdAsync(portalId)).Where(u => !scope.UserTypeId.HasValue || u.UserType_id == scope.UserTypeId.ToString()).ToList();
             return Ok(new { status = true, data = userTypes });
         }
 

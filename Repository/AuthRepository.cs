@@ -16,6 +16,27 @@ namespace SankalpAPI.Repository
             _dataAccess = dataAccess;
         }
 
+        public string? ResolveLoginIdentifier(string loginIdentifier)
+        {
+            if (string.IsNullOrWhiteSpace(loginIdentifier)) return null;
+            var value = loginIdentifier.Trim();
+
+            // Prefer an exact User ID match. A phone number that belongs to
+            // another account must not override a valid User ID.
+            var byUserId = _dataAccess.GetDataTable(
+                "SELECT TOP (2) userid FROM dbo.user_login WHERE userid = @value AND ISNULL(UPPER(LTRIM(RTRIM(CONVERT(VARCHAR(10), islock)))), 'N') NOT IN ('Y', '1') ORDER BY id;",
+                [new SqlParameter("@value", SqlDbType.VarChar, 100) { Value = value }]);
+            if (byUserId.Rows.Count == 1) return byUserId.Rows[0]["userid"].ToString();
+            if (byUserId.Rows.Count > 1) return null;
+
+            // Contact-number login is accepted only when it identifies one
+            // active account, avoiding ambiguous shared phone numbers.
+            var byContact = _dataAccess.GetDataTable(
+                "SELECT TOP (2) userid FROM dbo.user_login WHERE LTRIM(RTRIM(CONVERT(VARCHAR(100), contactno))) = @value AND ISNULL(UPPER(LTRIM(RTRIM(CONVERT(VARCHAR(10), islock)))), 'N') NOT IN ('Y', '1') ORDER BY id;",
+                [new SqlParameter("@value", SqlDbType.VarChar, 100) { Value = value }]);
+            return byContact.Rows.Count == 1 ? byContact.Rows[0]["userid"].ToString() : null;
+        }
+
         public Task<UserDto?> LoginAsync(string userId, string password)
         {
             var enc = new Encryptor(Encryptor.PrivateKey.ToString());

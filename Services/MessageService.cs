@@ -288,7 +288,7 @@ namespace SankalpAPI.Services
             }
         }
 
-        public async Task<InsertBroadcastMessageResponse> InsertBroadcastMessageAsync(InsertBroadcastMessageRequest request)
+        public async Task<InsertBroadcastMessageResponse> InsertBroadcastMessageAsync(InsertBroadcastMessageRequest request, bool createCampaign = true)
         {
             if (request == null)
             {
@@ -298,6 +298,9 @@ namespace SankalpAPI.Services
                     Message = "Invalid request payload."
                 };
             }
+
+            if (request.EndDate < request.StartDate || request.ScheduledSendTime < DateTime.UtcNow.AddMinutes(-5))
+                return new InsertBroadcastMessageResponse { Status = false, Message = "Check the campaign dates and scheduled time." };
 
             // Decrypt fields if client key is provided
             string messageHead = DecryptIfNeeded(request.MessageHead ?? string.Empty, request.ClientKey);
@@ -380,6 +383,11 @@ namespace SankalpAPI.Services
                     };
                 }
 
+                if (createCampaign)
+                {
+                    try { await CreateNoticeCampaignAsync(request, bmsgId); }
+                    catch { await _messageRepository.DeleteBroadcastMessageAsync(bmsgId); throw; }
+                }
                 var savedMessage = await _messageRepository.GetBroadcastMessageByIdAsync(bmsgId);
 
                 return new InsertBroadcastMessageResponse
@@ -470,12 +478,15 @@ namespace SankalpAPI.Services
                     MessageBody = form.MessageBody,
                     MesgTypeId = form.MesgTypeId,
                     EntryBy = form.EntryBy,
-                    IsAllDistrict = true,
-                    IsActive = "Y",
-                    ValidityInMinutes = 60
+                    IsAllDistrict = !string.Equals(form.IsAllDistrict, "N", StringComparison.OrdinalIgnoreCase),
+                    DistrictCodes = form.DistrictCodes?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+                    PortalId = form.PortalId, UserTypeId = form.UserTypeId?.ToString(),
+                    StartDate = form.StartDate, EndDate = form.EndDate, ScheduledSendTime = form.ScheduledSendTime,
+                    TargetScope = form.TargetScope ?? "ALL", SubmitForVerification = form.SubmitForVerification,
+                    IsActive = "Y", ValidityInMinutes = form.ValidityInMinutes ?? 1440
                 };
 
-                InsertBroadcastMessageResponse insertResult = await InsertBroadcastMessageAsync(request);
+                InsertBroadcastMessageResponse insertResult = await InsertBroadcastMessageAsync(request, false);
                 if (!insertResult.Status || !insertResult.Bmsg_id.HasValue)
                     return insertResult;
 
@@ -538,6 +549,7 @@ namespace SankalpAPI.Services
                 if (rowsUpdated != 1)
                     throw new InvalidOperationException("Unable to update the stored attachment paths.");
 
+                await CreateNoticeCampaignAsync(request, insertedBmsgId.Value);
                 BroadcastMessageDto? savedMessage = await _messageRepository.GetBroadcastMessageByIdAsync(
                     insertedBmsgId.Value);
                 return new InsertBroadcastMessageResponse
@@ -564,6 +576,20 @@ namespace SankalpAPI.Services
                     Message = "Unable to upload one or more attachments."
                 };
             }
+        }
+
+        private async Task CreateNoticeCampaignAsync(InsertBroadcastMessageRequest request, long noticeId)
+        {
+            var locations = (request.DistrictCodes ?? new List<string>()).Select(code =>
+                new CampaignLocationDto { DistrictCode = long.Parse(code) }).ToList();
+            var id = await _campaignRepository.CreateCampaignAsync(new CreateCampaignRequest {
+                CampaignName = request.MessageHead ?? "Broadcast notice", CampaignDescription = request.MessageBody,
+                BmsgId = noticeId, CreatedBy = request.EntryBy ?? "", TargetScope = request.TargetScope,
+                PortalId = request.PortalId, UserTypeId = long.TryParse(request.UserTypeId, out var type) ? type : null,
+                IsAllDistrict = request.IsAllDistrict ? "Y" : "N", TargetLocations = locations,
+                StartDate = request.StartDate, EndDate = request.EndDate, ScheduledSendTime = request.ScheduledSendTime,
+                SubmitForVerification = request.SubmitForVerification }, noticeId);
+            if (id <= 0) throw new InvalidOperationException("Unable to create the notice workflow.");
         }
 
         public async Task<ForwardDraftMessagesResponse> ForwardDraftMessagesAsync(ForwardDraftMessagesRequest request)

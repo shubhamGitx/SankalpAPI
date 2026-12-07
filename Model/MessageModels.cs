@@ -97,6 +97,8 @@ namespace SankalpAPI.Model
 
     public class GetBroadCastMessageRequest
     {
+        [System.Text.Json.Serialization.JsonIgnore, Newtonsoft.Json.JsonIgnore]
+        public string ScopeActor { get; set; } = "";
         [System.Text.Json.Serialization.JsonPropertyName("DeviceID")]
         [Newtonsoft.Json.JsonProperty("DeviceID")]
         public string DeviceID { get; set; } = string.Empty;
@@ -385,6 +387,12 @@ namespace SankalpAPI.Model
 
     public class InsertBroadcastMessageRequest
     {
+        [JsonPropertyName("start_date"), JsonProperty("start_date")] public DateTime? StartDate { get; set; }
+        [JsonPropertyName("end_date"), JsonProperty("end_date")] public DateTime? EndDate { get; set; }
+        [JsonPropertyName("scheduled_send_time"), JsonProperty("scheduled_send_time")] public DateTime? ScheduledSendTime { get; set; }
+        [JsonPropertyName("target_scope"), JsonProperty("target_scope")] public string TargetScope { get; set; } = "ALL";
+        [JsonPropertyName("submit_for_verification"), JsonProperty("submit_for_verification")] public bool SubmitForVerification { get; set; }
+
         [System.Text.Json.Serialization.JsonPropertyName("message_head")]
         [Newtonsoft.Json.JsonProperty("message_head")]
         public string? MessageHead { get; set; }

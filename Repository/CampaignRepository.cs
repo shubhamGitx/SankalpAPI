@@ -94,10 +94,23 @@ namespace SankalpAPI.Repository
             EnsureSchemaInitialized();
 
             const string insertCampaignSql = @"
+                DECLARE @OwnerScope BIGINT;
+                IF (SELECT COUNT(*) FROM dbo.message_workflow_assignment w
+                    JOIN dbo.admin_scope_assignment a ON a.admin_assignment_id = w.admin_assignment_id
+                    JOIN dbo.user_login l ON l.id = w.user_login_id
+                    WHERE l.userid = @CreatedBy AND w.workflow_role = 'MKR' AND w.is_active = 1 AND dbo.fn_message_scope_access(@CreatedBy, a.admin_assignment_id, 'MKR') = 1) <> 1
+                    THROW 50310, 'A unique active Maker scope is required to create a campaign.', 1;
+                SELECT @OwnerScope = w.admin_assignment_id FROM dbo.message_workflow_assignment w
+                    JOIN dbo.admin_scope_assignment a ON a.admin_assignment_id = w.admin_assignment_id
+                    JOIN dbo.user_login l ON l.id = w.user_login_id
+                    WHERE l.userid = @CreatedBy AND w.workflow_role = 'MKR' AND w.is_active = 1 AND a.is_active = 1;
+                IF NOT EXISTS (SELECT 1 FROM dbo.tbl_BroadCastMessage WHERE Bmsg_id = @Bmsg_id AND AdminAssignmentId = @OwnerScope)
+                    THROW 50311, 'Notice belongs to another scope.', 1;
                 INSERT INTO dbo.tbl_MessageCampaign (
                     CampaignName,
                     CampaignDescription,
                     Bmsg_id,
+                    AdminAssignmentId,
                     CampaignStatus,
                     StartDate,
                     EndDate,
@@ -116,6 +129,7 @@ namespace SankalpAPI.Repository
                     @CampaignName,
                     @CampaignDescription,
                     @Bmsg_id,
+                    @OwnerScope,
                     @CampaignStatus,
                     @StartDate,
                     @EndDate,
@@ -340,10 +354,12 @@ namespace SankalpAPI.Repository
         public Task<(List<CampaignDto> items, int totalCount)> GetAllCampaignsAsync(CampaignListFilter filter)
         {
             EnsureSchemaInitialized();
-            SyncUnlinkedBroadcastMessages();
+            // Legacy notices remain unowned until explicitly migrated; listing never creates campaigns.
 
             string whereClause = " WHERE 1=1 ";
             var paramList = new List<SqlParameter>();
+            whereClause += " AND dbo.fn_message_scope_access(@ScopeActor, c.AdminAssignmentId, NULL) = 1 ";
+            paramList.Add(new SqlParameter("@ScopeActor", SqlDbType.NVarChar, 100) { Value = filter.CurrentUserId ?? "" });
 
             // Maker (MKR) Role Restriction: Maker only sees campaigns created by their user account
             if (CampaignRoles.IsMaker(filter.CurrentUserRole) && !string.IsNullOrWhiteSpace(filter.CurrentUserId))
@@ -753,6 +769,18 @@ namespace SankalpAPI.Repository
                     ISNULL(f.Platform, 'Android') AS Platform
                 FROM dbo.UserFcmDevices f
                 WHERE f.IsActive = 1
+                  AND EXISTS (SELECT 1 FROM dbo.tbl_MessageCampaign own
+                      JOIN dbo.admin_scope_assignment scope ON scope.admin_assignment_id = own.AdminAssignmentId
+                      JOIN dbo.user_login owner ON owner.id = scope.user_login_id
+                      LEFT JOIN dbo.UserType subgroup ON subgroup.ID = scope.user_type_row_id AND subgroup.Portal_ID = scope.portal_id
+                      WHERE own.CampaignId = @CampaignId AND scope.is_active = 1
+                        AND ISNULL(UPPER(LTRIM(RTRIM(CONVERT(VARCHAR(10), owner.islock)))), 'N') NOT IN ('Y', '1')
+                        AND (scope.portal_id IS NULL OR EXISTS (SELECT 1 FROM dbo.mst_portal p WHERE p.portal_id = scope.portal_id AND p.is_active = 'Y'))
+                        AND (scope.user_type_row_id IS NULL OR subgroup.IsActive = 'Y')
+                        AND (scope.portal_id IS NULL OR EXISTS (SELECT 1 FROM dbo.tbl_map_user_portal allowed
+                            WHERE (allowed.deviceid = f.DeviceId OR allowed.userid = f.UserId)
+                              AND allowed.portal_id = scope.portal_id
+                              AND (scope.user_type_row_id IS NULL OR allowed.User_Type_ID = subgroup.User_Type_ID))))
                   AND f.FcmToken IS NOT NULL
                   AND LEN(LTRIM(RTRIM(f.FcmToken))) > 10
                   -- Portal / User_Type filtering
@@ -991,7 +1019,7 @@ namespace SankalpAPI.Repository
                 FROM dbo.tbl_MessageCampaign c
                 LEFT JOIN dbo.mst_portal p ON c.Portal_id = p.portal_id
                 LEFT JOIN dbo.UserType ut ON c.User_Type_ID = ut.User_Type_ID AND (c.Portal_id IS NULL OR ut.Portal_ID = c.Portal_id)
-                WHERE c.CampaignStatus IN ('APPROVED', 'Approved', 'Scheduled')
+                WHERE c.AdminAssignmentId IS NOT NULL AND c.CampaignStatus IN ('APPROVED', 'Approved', 'Scheduled')
                   AND c.ScheduledSendTime IS NOT NULL
                   AND c.ScheduledSendTime <= GETUTCDATE()
                 ORDER BY c.ScheduledSendTime ASC;";
@@ -1291,57 +1319,6 @@ namespace SankalpAPI.Repository
             return val.ToString();
         }
 
-        private void SyncUnlinkedBroadcastMessages()
-        {
-            try
-            {
-                const string syncSql = @"
-                    INSERT INTO dbo.tbl_MessageCampaign (
-                        CampaignName, CampaignDescription, Bmsg_id, CampaignStatus, TargetScope,
-                        Portal_id, User_Type_ID, IsAllDistrict, IsAllBlock, IsAllPanchayat,
-                        TotalRecipientsTargeted, TotalSentSuccess, TotalSentFailed, TotalSkipped,
-                        IsVerified, IsApproved, CreatedBy, CreatedDate
-                    )
-                    SELECT 
-                        CASE 
-                            WHEN NULLIF(LTRIM(RTRIM(bm.message_head)), '') IS NOT NULL THEN LTRIM(RTRIM(bm.message_head))
-                            WHEN NULLIF(LTRIM(RTRIM(bm.message_body)), '') IS NOT NULL THEN SUBSTRING(LTRIM(RTRIM(bm.message_body)), 1, 60)
-                            ELSE 'Broadcast Notice #' + CAST(bm.Bmsg_id AS NVARCHAR(20))
-                        END,
-                        bm.message_body,
-                        bm.Bmsg_id,
-                        CASE 
-                            WHEN bm.IsApproved = 'Y' OR bm.IsApproved = '1' THEN 'Approved'
-                            WHEN bm.IsVerified = 'Y' OR bm.IsVerified = '1' THEN 'Pending Approval'
-                            ELSE 'Draft'
-                        END,
-                        CASE 
-                            WHEN bm.Portal_id IS NOT NULL AND bm.Portal_id > 0 THEN 'PORTAL'
-                            WHEN bm.IsAllDistrict = 'N' THEN 'LOCATION'
-                            ELSE 'ALL'
-                        END,
-                        bm.Portal_id,
-                        TRY_CAST(bm.User_Type_ID AS BIGINT),
-                        ISNULL(NULLIF(bm.IsAllDistrict, ''), 'Y'),
-                        'Y',
-                        'Y',
-                        0, 0, 0, 0,
-                        CASE WHEN bm.IsVerified = 'Y' OR bm.IsVerified = '1' THEN 'Y' ELSE 'N' END,
-                        CASE WHEN bm.IsApproved = 'Y' OR bm.IsApproved = '1' THEN 'Y' ELSE 'N' END,
-                        ISNULL(NULLIF(bm.entryby, ''), 'Admin'),
-                        ISNULL(bm.entrydate, GETUTCDATE())
-                    FROM dbo.tbl_BroadCastMessage bm
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM dbo.tbl_MessageCampaign c WHERE c.Bmsg_id = bm.Bmsg_id
-                    );";
-                _dataAccess.ExecuteSql(syncSql, Array.Empty<SqlParameter>());
-            }
-            catch (Exception ex)
-            {
-                _exceptionLogging.SendErrorToText(ex);
-            }
-        }
-
         private void RecordAuditLogSync(long campaignId, string action, string? fromStatus, string toStatus, string actionBy, string? actionRole, string? remarks, string? actionIp = null)
         {
             try
@@ -1427,12 +1404,23 @@ namespace SankalpAPI.Repository
             if (string.IsNullOrWhiteSpace(userId)) return Task.FromResult<string?>(null);
             try
             {
-                const string sql = "SELECT TOP 1 userrole FROM dbo.user_login WHERE userid = @UserId;";
+                const string sql = """
+                    SELECT TOP (1) COALESCE(workflow.workflow_role, l.userrole) AS effective_role
+                    FROM dbo.user_login AS l
+                    OUTER APPLY
+                    (
+                        SELECT TOP (1) w.workflow_role
+                        FROM dbo.message_workflow_assignment w
+                        WHERE w.user_login_id = l.id AND w.is_active = 1
+                        ORDER BY CASE w.workflow_role WHEN 'APR' THEN 1 WHEN 'CKR' THEN 2 WHEN 'MKR' THEN 3 ELSE 4 END
+                    ) workflow
+                    WHERE l.userid = @UserId;
+                    """;
                 SqlParameter[] parameters = { new SqlParameter("@UserId", SqlDbType.VarChar, 100) { Value = userId.Trim() } };
                 DataTable dt = _dataAccess.GetDataTable(sql, parameters);
-                if (dt != null && dt.Rows.Count > 0 && dt.Rows[0]["userrole"] != DBNull.Value)
+                if (dt != null && dt.Rows.Count > 0 && dt.Rows[0]["effective_role"] != DBNull.Value)
                 {
-                    return Task.FromResult<string?>(dt.Rows[0]["userrole"].ToString()?.Trim());
+                    return Task.FromResult<string?>(dt.Rows[0]["effective_role"].ToString()?.Trim());
                 }
             }
             catch (Exception ex)
