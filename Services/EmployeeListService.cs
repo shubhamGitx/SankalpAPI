@@ -9,6 +9,12 @@ public sealed class EmployeeListService(IEmployeeListRepository repository, Admi
         !string.IsNullOrWhiteSpace(userId) && hierarchy.GetScopes(userId)
             .Any(scope => string.Equals(scope.Role, "SUPER_ADMIN", StringComparison.OrdinalIgnoreCase));
 
+    public bool CanCreateEmployee(string? userId) =>
+        !string.IsNullOrWhiteSpace(userId) && hierarchy.GetScopes(userId)
+            .Any(scope => string.Equals(scope.Role, "SUPER_ADMIN", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(scope.Role, "GROUP_ADMIN", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(scope.Role, "SUBGROUP_ADMIN", StringComparison.OrdinalIgnoreCase));
+
     public Task<List<EmployeeListRecord>> GetAsync(CancellationToken cancellationToken) => repository.GetAsync(cancellationToken);
 
     public Task<long> CreateAsync(CreateEmployeeRequest request, string actor, string? ipAddress, CancellationToken cancellationToken)

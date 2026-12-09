@@ -24,7 +24,7 @@ public sealed class EmployeeListController(EmployeeListService service, ILogger<
     public async Task<IActionResult> Create([FromBody] CreateEmployeeRequest request, CancellationToken cancellationToken)
     {
         var actor = HttpContext.Items["UserID"]?.ToString();
-        if (!service.IsSuperAdmin(actor)) return Forbid();
+        if (!service.CanCreateEmployee(actor)) return Forbid();
         try
         {
             var id = await service.CreateAsync(request, actor!, HttpContext.Connection.RemoteIpAddress?.ToString(), cancellationToken);
