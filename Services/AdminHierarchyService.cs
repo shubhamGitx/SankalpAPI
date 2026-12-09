@@ -232,8 +232,30 @@ public class AdminHierarchyService(clsDataAccess db)
             r.IsNull("mobile_no") ? null : r["mobile_no"].ToString(),
             r.IsNull("email_address") ? null : r["email_address"].ToString())).ToList();
 
-        var memberRows = db.GetDataTableWithProc("dbo.sp_admin_scope_member_list", [
-            new SqlParameter("@actor", actor)]);
+        var memberRows = scope.Role == "GROUP_ADMIN"
+            ? db.GetDataTable("""
+                WITH portal_members AS
+                (
+                    SELECT a.assignment_id, a.created_at, a.officer_id,
+                           ROW_NUMBER() OVER
+                           (PARTITION BY a.officer_id ORDER BY a.created_at DESC, a.assignment_id DESC) AS rn
+                    FROM dbo.officer_group_assignment a
+                    WHERE a.portal_id = @portal_id
+                      AND UPPER(LTRIM(RTRIM(ISNULL(CONVERT(VARCHAR(10), a.is_active), 'Y')))) IN ('Y', '1')
+                )
+                SELECT a.assignment_id, CONVERT(BIGINT, o.officer_id) AS officer_id,
+                       COALESCE(CONVERT(VARCHAR(50), o.employee_code), '') AS ec,
+                       o.officer_name, o.designation,
+                       CONVERT(VARCHAR(30), o.district_code) AS district_code,
+                       o.place_of_posting, CONVERT(VARCHAR(30), o.mobile_no) AS mobile_no,
+                       o.email_address, a.created_at
+                FROM portal_members a
+                INNER JOIN dbo.nic_officer o ON o.officer_id = a.officer_id
+                WHERE a.rn = 1
+                ORDER BY o.officer_name, o.officer_id;
+                """, [new SqlParameter("@portal_id", portalId)])
+            : db.GetDataTableWithProc("dbo.sp_admin_scope_member_list", [
+                new SqlParameter("@actor", actor)]);
         var members = memberRows.Rows.Cast<DataRow>().Select(r => new ScopeMember(
             Convert.ToInt64(r["assignment_id"]), Convert.ToInt64(r["officer_id"]), r["ec"].ToString() ?? "",
             r["officer_name"].ToString() ?? "", r.IsNull("designation") ? null : r["designation"].ToString(),
