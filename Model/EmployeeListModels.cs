@@ -22,5 +22,6 @@ public sealed record EmployeeListRecord(
     long EmpId, string? EmpCode, long? PortalId, long? UserTypeId, long? UserCategoryId,
     long? DesignationId, string? EmpName, string? MobileNumber, string? EmailId, string? UserRole,
     string? UserLevel, string? DistCode, string? BlockCode, string? PanchayatCode, string? AreaType,
-    string? PlaceOfPosting, string? CreatedBy, DateTime? CreatedDate, string? IsActive);
+    string? PlaceOfPosting, string? CreatedBy, DateTime? CreatedDate, string? IsActive,
+    string? UserCategoryName, string? DesignationName, string? UserLevelName);
 

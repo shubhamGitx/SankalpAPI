@@ -32,7 +32,7 @@ public sealed class EmployeeListService(IEmployeeListRepository repository, Admi
         if (string.IsNullOrWhiteSpace(request.EmpName))
             throw new ArgumentException("Employee name is required.");
         if (request.PortalId is null or <= 0) throw new ArgumentException("Department is required.");
-        if (request.UserTypeId is null or <= 0) throw new ArgumentException("Project is required.");
+        request.UserTypeId = null;
         if (request.UserCategoryId is null or <= 0) throw new ArgumentException("Employee category is required.");
         if (request.DesignationId is null or <= 0) throw new ArgumentException("Designation is required.");
         var userLevel = request.UserLevel?.Trim().ToUpperInvariant();

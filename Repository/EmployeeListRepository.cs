@@ -12,11 +12,21 @@ public sealed class EmployeeListRepository(clsDataAccess dataAccess) : IEmployee
     {
             await using var connection = dataAccess.GetConnection();
             await using var command = new SqlCommand("""
-                SELECT emp_id, emp_code, portal_id, userType_id, user_category_id, Designationid,
-                       emp_Name, Mobilenumber, Email_id, UserRole, UserLevel, Dist_code, block_code,
-                       Panchayat_Code, Area_type, place_of_posting, Created_By, Created_date, is_active
-                FROM dbo.mst_EmployeeList
-                ORDER BY emp_id DESC;
+                SELECT e.emp_id, e.emp_code, e.portal_id, e.userType_id, e.user_category_id, e.Designationid,
+                       e.emp_Name, e.Mobilenumber, e.Email_id, e.UserRole, e.UserLevel, e.Dist_code, e.block_code,
+                       e.Panchayat_Code, e.Area_type, e.place_of_posting, e.Created_By, e.Created_date, e.is_active,
+                       category.category_name, designation.DesignationName, posting.UserLevel_Name
+                FROM dbo.mst_EmployeeList e
+                LEFT JOIN dbo.mst_UserCategory category ON category.user_category_id = e.user_category_id
+                LEFT JOIN dbo.mst_Designation designation ON designation.DesignationId = e.Designationid
+                OUTER APPLY (
+                    SELECT TOP (1) ul.UserLevel_Name
+                    FROM dbo.mst_UserLevel ul
+                    WHERE ul.UserLevel_Code = LTRIM(RTRIM(e.UserLevel))
+                       OR ul.UserLevel_id = TRY_CONVERT(INT, e.UserLevel)
+                    ORDER BY CASE WHEN ul.UserLevel_Code = LTRIM(RTRIM(e.UserLevel)) THEN 0 ELSE 1 END
+                ) posting
+                ORDER BY e.emp_id DESC;
                 """, connection);
             await connection.OpenAsync(cancellationToken);
             var result = new List<EmployeeListRecord>();
@@ -32,7 +42,8 @@ public sealed class EmployeeListRepository(clsDataAccess dataAccess) : IEmployee
                     GetString(reader, "Panchayat_Code"), GetString(reader, "Area_type"),
                     GetString(reader, "place_of_posting"), GetString(reader, "Created_By"),
                     reader.IsDBNull(reader.GetOrdinal("Created_date")) ? null : reader.GetDateTime(reader.GetOrdinal("Created_date")),
-                    GetString(reader, "is_active")));
+                    GetString(reader, "is_active"), GetString(reader, "category_name"),
+                    GetString(reader, "DesignationName"), GetString(reader, "UserLevel_Name")));
             }
             return result;
     }
@@ -51,7 +62,7 @@ public sealed class EmployeeListRepository(clsDataAccess dataAccess) : IEmployee
                 OUTPUT INSERTED.emp_id
                 VALUES
                 (
-                    @emp_code, @portal_id, @userType_id, @user_category_id, @Designationid, @emp_Name,
+                    @emp_code, @portal_id, NULL, @user_category_id, @Designationid, @emp_Name,
                     @Mobilenumber, @Email_id, NULL, @UserLevel, @Dist_code, @block_code,
                     @Panchayat_Code, @Area_type, @place_of_posting,
                     (SELECT TOP (1) id FROM dbo.user_login WHERE userid = @actor ORDER BY id), SYSDATETIME(),
@@ -61,7 +72,6 @@ public sealed class EmployeeListRepository(clsDataAccess dataAccess) : IEmployee
 
             AddNullableText(command, "@emp_code", request.EmpCode);
             AddNullableInt64(command, "@portal_id", request.PortalId);
-            AddNullableInt64(command, "@userType_id", request.UserTypeId);
             AddNullableInt64(command, "@user_category_id", request.UserCategoryId);
             AddNullableInt64(command, "@Designationid", request.DesignationId);
             AddNullableText(command, "@emp_Name", request.EmpName!.Trim());
@@ -81,18 +91,14 @@ public sealed class EmployeeListRepository(clsDataAccess dataAccess) : IEmployee
             command.Transaction = transaction;
             var employeeId = await command.ExecuteScalarAsync(cancellationToken);
             var id = Convert.ToInt64(employeeId);
-            if (request.PortalId.HasValue)
-            {
-                await using var assignment = new SqlCommand("""
-                    INSERT INTO dbo.officer_group_assignment
-                        (officer_id, portal_id, user_type_row_id, is_active, created_at)
-                    VALUES (@employeeId, @portalId, @userTypeId, 1, SYSUTCDATETIME());
-                    """, connection, transaction);
-                AddNullableInt64(assignment, "@employeeId", id);
-                AddNullableInt64(assignment, "@portalId", request.PortalId);
-                AddNullableInt64(assignment, "@userTypeId", request.UserTypeId);
-                await assignment.ExecuteNonQueryAsync(cancellationToken);
-            }
+            await using var assignment = new SqlCommand("""
+                INSERT INTO dbo.officer_group_assignment
+                    (officer_id, portal_id, user_type_row_id, is_active, created_at)
+                VALUES (@employeeId, @portalId, NULL, 'Y', SYSUTCDATETIME());
+                """, connection, transaction);
+            AddNullableInt64(assignment, "@employeeId", id);
+            AddNullableInt64(assignment, "@portalId", request.PortalId);
+            await assignment.ExecuteNonQueryAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return id;
     }

@@ -34,7 +34,8 @@ public record MemberOfficerOption(long OfficerId, string EmployeeCode, string Of
     string? Designation, string? DistrictCode, string? PlaceOfPosting, string? MobileNo, string? EmailAddress);
 public record ScopeMember(long AssignmentId, long OfficerId, string EmployeeCode, string OfficerName,
     string? Designation, string? DistrictCode, string? PlaceOfPosting, string? MobileNo,
-    string? EmailAddress, DateTime? AssignedAt, List<long> UserTypeIds);
+    string? EmailAddress, DateTime? AssignedAt, List<long> UserTypeIds,
+    long? DesignationId, string? UserCategoryName, string? UserLevel, string? UserLevelName);
 public record AddMemberPageData(string Role, long PortalId, string PortalName, string? SubgroupName,
     List<MemberOfficerOption> Officers, List<ScopeMember> Members);
 
@@ -223,50 +224,33 @@ public class AdminHierarchyService(clsDataAccess db)
             new SqlParameter("@subgroup_id", (object?)scope.SubgroupId ?? DBNull.Value)]);
         if (names.Rows.Count != 1) throw new InvalidOperationException("The assigned group or subgroup could not be found.");
 
-        var officerRows = db.GetDataTableWithProc("dbo.sp_admin_scope_member_options", []);
-        var officers = officerRows.Rows.Cast<DataRow>().Select(r => new MemberOfficerOption(
-            Convert.ToInt64(r["officer_id"]), r["ec"].ToString() ?? "", r["officer_name"].ToString() ?? "",
-            r.IsNull("designation") ? null : r["designation"].ToString(),
-            r.IsNull("district_code") ? null : r["district_code"].ToString(),
-            r.IsNull("place_of_posting") ? null : r["place_of_posting"].ToString(),
-            r.IsNull("mobile_no") ? null : r["mobile_no"].ToString(),
-            r.IsNull("email_address") ? null : r["email_address"].ToString())).ToList();
-
-        var memberRows = scope.Role == "GROUP_ADMIN"
-            ? db.GetDataTable("""
-                WITH portal_members AS
-                (
-                    SELECT a.assignment_id, a.created_at, a.officer_id,
-                           ROW_NUMBER() OVER
-                           (PARTITION BY a.officer_id ORDER BY a.created_at DESC, a.assignment_id DESC) AS rn
-                    FROM dbo.officer_group_assignment a
-                    WHERE a.portal_id = @portal_id
-                      AND UPPER(LTRIM(RTRIM(ISNULL(CONVERT(VARCHAR(10), a.is_active), 'Y')))) IN ('Y', '1')
-                )
-                SELECT a.assignment_id, CONVERT(BIGINT, o.officer_id) AS officer_id,
-                       COALESCE(CONVERT(VARCHAR(50), o.employee_code), '') AS ec,
-                       o.officer_name, o.designation,
-                       CONVERT(VARCHAR(30), o.district_code) AS district_code,
-                       o.place_of_posting, CONVERT(VARCHAR(30), o.mobile_no) AS mobile_no,
-                       o.email_address, a.created_at
-                FROM portal_members a
-                INNER JOIN dbo.v_employee_officer o ON o.officer_id = a.officer_id
-                WHERE a.rn = 1
-                ORDER BY o.officer_name, o.officer_id;
-                """, [new SqlParameter("@portal_id", portalId)])
-            : db.GetDataTableWithProc("dbo.sp_admin_scope_member_list", [
-                new SqlParameter("@actor", actor)]);
-        var projectRows = db.GetDataTable("""
-            SELECT DISTINCT officer_id, user_type_row_id
-            FROM dbo.officer_group_assignment
-            WHERE portal_id = @portal_id AND user_type_row_id IS NOT NULL
-              AND UPPER(LTRIM(RTRIM(ISNULL(CONVERT(VARCHAR(10), is_active), 'Y')))) IN ('Y', '1')
-              AND (@subgroup_id IS NULL OR user_type_row_id = @subgroup_id);
+        if (scope.Role == "SUBGROUP_ADMIN" && names.Rows[0].IsNull("User_Type_ID"))
+            throw new UnauthorizedAccessException("The assigned subgroup could not be resolved.");
+        var memberRows = db.GetDataTable("""
+            SELECT e.emp_id AS assignment_id, e.emp_id AS officer_id,
+                   COALESCE(CONVERT(VARCHAR(50), e.emp_code), '') AS ec,
+                   e.emp_Name AS officer_name, d.DesignationName AS designation,
+                   CONVERT(VARCHAR(30), e.Dist_code) AS district_code,
+                   e.place_of_posting, CONVERT(VARCHAR(30), e.Mobilenumber) AS mobile_no,
+                   e.Email_id AS email_address, e.Created_date AS created_at, e.userType_id,
+                   e.Designationid, category.category_name, e.UserLevel, posting.UserLevel_Name
+            FROM dbo.mst_EmployeeList e
+            LEFT JOIN dbo.mst_Designation d ON d.DesignationId = e.Designationid
+            LEFT JOIN dbo.mst_UserCategory category ON category.user_category_id = e.user_category_id
+            OUTER APPLY (
+                SELECT TOP (1) ul.UserLevel_Name
+                FROM dbo.mst_UserLevel ul
+                WHERE ul.UserLevel_Code = LTRIM(RTRIM(e.UserLevel))
+                   OR ul.UserLevel_id = TRY_CONVERT(INT, e.UserLevel)
+                ORDER BY CASE WHEN ul.UserLevel_Code = LTRIM(RTRIM(e.UserLevel)) THEN 0 ELSE 1 END
+            ) posting
+            WHERE e.portal_id = @portal_id
+              AND (@user_type_id IS NULL OR e.userType_id = @user_type_id)
+            ORDER BY e.emp_Name, e.emp_id;
             """, [new SqlParameter("@portal_id", portalId),
-                new SqlParameter("@subgroup_id", scope.Role == "SUBGROUP_ADMIN" ? names.Rows[0]["User_Type_ID"] : DBNull.Value)]);
-        var projectsByOfficer = projectRows.Rows.Cast<DataRow>()
-            .GroupBy(r => Convert.ToInt64(r["officer_id"]))
-            .ToDictionary(g => g.Key, g => g.Select(r => Convert.ToInt64(r["user_type_row_id"])).Distinct().ToList());
+                new SqlParameter("@user_type_id", SqlDbType.BigInt) {
+                    Value = scope.Role == "SUBGROUP_ADMIN" ? names.Rows[0]["User_Type_ID"] : DBNull.Value
+                }]);
         var members = memberRows.Rows.Cast<DataRow>().Select(r => new ScopeMember(
             Convert.ToInt64(r["assignment_id"]), Convert.ToInt64(r["officer_id"]), r["ec"].ToString() ?? "",
             r["officer_name"].ToString() ?? "", r.IsNull("designation") ? null : r["designation"].ToString(),
@@ -275,11 +259,15 @@ public class AdminHierarchyService(clsDataAccess db)
             r.IsNull("mobile_no") ? null : r["mobile_no"].ToString(),
             r.IsNull("email_address") ? null : r["email_address"].ToString(),
             r.IsNull("created_at") ? null : Convert.ToDateTime(r["created_at"]),
-            projectsByOfficer.GetValueOrDefault(Convert.ToInt64(r["officer_id"])) ?? [])).ToList();
+            r.IsNull("userType_id") ? [] : [Convert.ToInt64(r["userType_id"])],
+            r.IsNull("Designationid") ? null : Convert.ToInt64(r["Designationid"]),
+            r.IsNull("category_name") ? null : r["category_name"].ToString(),
+            r.IsNull("UserLevel") ? null : r["UserLevel"].ToString(),
+            r.IsNull("UserLevel_Name") ? null : r["UserLevel_Name"].ToString())).ToList();
 
         return new AddMemberPageData(scope.Role, portalId, names.Rows[0]["portal_name"].ToString() ?? "",
             names.Rows[0].IsNull("user_type_name") ? null : names.Rows[0]["user_type_name"].ToString(),
-            officers, members);
+            [], members);
     }
 
     public void AddMember(string actor, long officerId)
