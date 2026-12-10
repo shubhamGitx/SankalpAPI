@@ -20,7 +20,7 @@ BEGIN
            CONVERT(VARCHAR(30), o.mobile_no) AS mobile_no,
            o.email_address
     FROM dbo.officer_group_assignment AS a
-    INNER JOIN dbo.nic_officer AS o ON o.officer_id = a.officer_id
+    INNER JOIN dbo.v_employee_officer AS o ON o.officer_id = a.officer_id
     WHERE a.portal_id = 5
       AND UPPER(LTRIM(RTRIM(ISNULL(a.is_active, 'Y')))) IN ('Y', '1')
       AND UPPER(LTRIM(RTRIM(ISNULL(o.isActive, 'Y')))) = 'Y'
@@ -118,7 +118,7 @@ BEGIN
     IF NOT EXISTS
     (
         SELECT 1
-        FROM dbo.nic_officer o
+        FROM dbo.v_employee_officer o
         INNER JOIN dbo.officer_group_assignment a ON a.officer_id = o.officer_id
         WHERE o.officer_id = @officer_id
           AND a.portal_id = 5
@@ -141,7 +141,7 @@ BEGIN
 
     SELECT @username = LEFT(o.officer_name, 50),
            @mobile_no = CONVERT(VARCHAR(30), o.mobile_no)
-    FROM dbo.nic_officer o WHERE o.officer_id = @officer_id;
+    FROM dbo.v_employee_officer o WHERE o.officer_id = @officer_id;
 
     -- Reuse the existing account for this scope/role on officer changes.
     SELECT TOP (1) @user_login_id = a.user_login_id

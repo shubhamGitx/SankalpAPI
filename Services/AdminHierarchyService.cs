@@ -34,8 +34,8 @@ public record MemberOfficerOption(long OfficerId, string EmployeeCode, string Of
     string? Designation, string? DistrictCode, string? PlaceOfPosting, string? MobileNo, string? EmailAddress);
 public record ScopeMember(long AssignmentId, long OfficerId, string EmployeeCode, string OfficerName,
     string? Designation, string? DistrictCode, string? PlaceOfPosting, string? MobileNo,
-    string? EmailAddress, DateTime? AssignedAt);
-public record AddMemberPageData(string Role, string PortalName, string? SubgroupName,
+    string? EmailAddress, DateTime? AssignedAt, List<long> UserTypeIds);
+public record AddMemberPageData(string Role, long PortalId, string PortalName, string? SubgroupName,
     List<MemberOfficerOption> Officers, List<ScopeMember> Members);
 
 public class AdminHierarchyService(clsDataAccess db)
@@ -81,7 +81,7 @@ public class AdminHierarchyService(clsDataAccess db)
             INNER JOIN dbo.user_login l ON l.id = a.user_login_id
             LEFT JOIN dbo.mst_portal p ON p.portal_id = a.portal_id
             LEFT JOIN dbo.UserType u ON u.ID = a.user_type_row_id AND u.Portal_ID = a.portal_id
-            LEFT JOIN dbo.nic_officer o ON o.officer_id = a.coordinator_officer_id
+            LEFT JOIN dbo.v_employee_officer o ON o.officer_id = a.coordinator_officer_id
             WHERE EXISTS
               (
                   SELECT 1
@@ -160,7 +160,7 @@ public class AdminHierarchyService(clsDataAccess db)
             SELECT a.officer_id, o.officer_name, a.workflow_role, COALESCE(l.userid, '') AS userid,
                    CONVERT(VARCHAR(30), o.mobile_no) AS mobile_no
             FROM dbo.message_workflow_officer_assignment a
-            INNER JOIN dbo.nic_officer o ON o.officer_id = a.officer_id
+            INNER JOIN dbo.v_employee_officer o ON o.officer_id = a.officer_id
             LEFT JOIN dbo.user_login l ON l.id = a.user_login_id
             WHERE a.admin_assignment_id = @scope AND a.is_active = 1
               AND a.workflow_role IN ('MKR', 'CKR')
@@ -213,7 +213,7 @@ public class AdminHierarchyService(clsDataAccess db)
         var portalId = scope.PortalId ?? throw new UnauthorizedAccessException("An active group scope is required.");
 
         const string namesSql = """
-            SELECT p.portal_name, u.user_type_name
+            SELECT p.portal_name, u.user_type_name, u.User_Type_ID
             FROM dbo.mst_portal p
             LEFT JOIN dbo.UserType u ON u.Portal_ID = p.portal_id AND u.ID = @subgroup_id
             WHERE p.portal_id = @portal_id;
@@ -250,12 +250,23 @@ public class AdminHierarchyService(clsDataAccess db)
                        o.place_of_posting, CONVERT(VARCHAR(30), o.mobile_no) AS mobile_no,
                        o.email_address, a.created_at
                 FROM portal_members a
-                INNER JOIN dbo.nic_officer o ON o.officer_id = a.officer_id
+                INNER JOIN dbo.v_employee_officer o ON o.officer_id = a.officer_id
                 WHERE a.rn = 1
                 ORDER BY o.officer_name, o.officer_id;
                 """, [new SqlParameter("@portal_id", portalId)])
             : db.GetDataTableWithProc("dbo.sp_admin_scope_member_list", [
                 new SqlParameter("@actor", actor)]);
+        var projectRows = db.GetDataTable("""
+            SELECT DISTINCT officer_id, user_type_row_id
+            FROM dbo.officer_group_assignment
+            WHERE portal_id = @portal_id AND user_type_row_id IS NOT NULL
+              AND UPPER(LTRIM(RTRIM(ISNULL(CONVERT(VARCHAR(10), is_active), 'Y')))) IN ('Y', '1')
+              AND (@subgroup_id IS NULL OR user_type_row_id = @subgroup_id);
+            """, [new SqlParameter("@portal_id", portalId),
+                new SqlParameter("@subgroup_id", scope.Role == "SUBGROUP_ADMIN" ? names.Rows[0]["User_Type_ID"] : DBNull.Value)]);
+        var projectsByOfficer = projectRows.Rows.Cast<DataRow>()
+            .GroupBy(r => Convert.ToInt64(r["officer_id"]))
+            .ToDictionary(g => g.Key, g => g.Select(r => Convert.ToInt64(r["user_type_row_id"])).Distinct().ToList());
         var members = memberRows.Rows.Cast<DataRow>().Select(r => new ScopeMember(
             Convert.ToInt64(r["assignment_id"]), Convert.ToInt64(r["officer_id"]), r["ec"].ToString() ?? "",
             r["officer_name"].ToString() ?? "", r.IsNull("designation") ? null : r["designation"].ToString(),
@@ -263,9 +274,10 @@ public class AdminHierarchyService(clsDataAccess db)
             r.IsNull("place_of_posting") ? null : r["place_of_posting"].ToString(),
             r.IsNull("mobile_no") ? null : r["mobile_no"].ToString(),
             r.IsNull("email_address") ? null : r["email_address"].ToString(),
-            r.IsNull("created_at") ? null : Convert.ToDateTime(r["created_at"]))).ToList();
+            r.IsNull("created_at") ? null : Convert.ToDateTime(r["created_at"]),
+            projectsByOfficer.GetValueOrDefault(Convert.ToInt64(r["officer_id"])) ?? [])).ToList();
 
-        return new AddMemberPageData(scope.Role, names.Rows[0]["portal_name"].ToString() ?? "",
+        return new AddMemberPageData(scope.Role, portalId, names.Rows[0]["portal_name"].ToString() ?? "",
             names.Rows[0].IsNull("user_type_name") ? null : names.Rows[0]["user_type_name"].ToString(),
             officers, members);
     }

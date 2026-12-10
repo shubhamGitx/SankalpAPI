@@ -54,7 +54,7 @@ BEGIN
            o.place_of_posting,
            CONVERT(VARCHAR(30), o.mobile_no) AS mobile_no,
            o.email_address
-    FROM dbo.nic_officer o
+    FROM dbo.v_employee_officer o
     WHERE UPPER(LTRIM(RTRIM(ISNULL(CONVERT(VARCHAR(10), o.isActive), 'Y')))) IN ('Y', '1')
     ORDER BY o.officer_name, o.officer_id;
 END;
@@ -103,7 +103,7 @@ BEGIN
            o.email_address,
            a.created_at
     FROM dbo.officer_group_assignment a
-    INNER JOIN dbo.nic_officer o ON o.officer_id = a.officer_id
+    INNER JOIN dbo.v_employee_officer o ON o.officer_id = a.officer_id
     WHERE a.portal_id = @portal_id
       AND ((@subgroup_user_type_id IS NULL AND a.user_type_row_id IS NULL)
            OR a.user_type_row_id = @subgroup_user_type_id)
@@ -150,7 +150,7 @@ BEGIN
 
     IF NOT EXISTS
     (
-        SELECT 1 FROM dbo.nic_officer
+        SELECT 1 FROM dbo.v_employee_officer
         WHERE officer_id = @officer_id
           AND UPPER(LTRIM(RTRIM(ISNULL(CONVERT(VARCHAR(10), isActive), 'Y')))) IN ('Y', '1')
     )

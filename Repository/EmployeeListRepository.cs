@@ -52,8 +52,9 @@ public sealed class EmployeeListRepository(clsDataAccess dataAccess) : IEmployee
                 VALUES
                 (
                     @emp_code, @portal_id, @userType_id, @user_category_id, @Designationid, @emp_Name,
-                    @Mobilenumber, @Email_id, @UserRole, @UserLevel, @Dist_code, @block_code,
-                    @Panchayat_Code, @Area_type, @place_of_posting, @Created_By, SYSDATETIME(),
+                    @Mobilenumber, @Email_id, NULL, @UserLevel, @Dist_code, @block_code,
+                    @Panchayat_Code, @Area_type, @place_of_posting,
+                    (SELECT TOP (1) id FROM dbo.user_login WHERE userid = @actor ORDER BY id), SYSDATETIME(),
                     @Created_ip, 'Y'
                 );
                 """, connection);
@@ -66,19 +67,34 @@ public sealed class EmployeeListRepository(clsDataAccess dataAccess) : IEmployee
             AddNullableText(command, "@emp_Name", request.EmpName!.Trim());
             AddNullableText(command, "@Mobilenumber", request.MobileNumber);
             AddNullableText(command, "@Email_id", request.EmailId);
-            AddNullableText(command, "@UserRole", request.UserRole);
             AddNullableText(command, "@UserLevel", request.UserLevel);
             AddNullableText(command, "@Dist_code", request.DistCode);
             AddNullableText(command, "@block_code", request.BlockCode);
             AddNullableText(command, "@Panchayat_Code", request.PanchayatCode);
             AddNullableText(command, "@Area_type", areaType);
             AddNullableText(command, "@place_of_posting", request.PlaceOfPosting);
-            AddNullableText(command, "@Created_By", actor);
+            AddNullableText(command, "@actor", actor);
             AddNullableText(command, "@Created_ip", ipAddress);
 
             await connection.OpenAsync(cancellationToken);
+            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            command.Transaction = transaction;
             var employeeId = await command.ExecuteScalarAsync(cancellationToken);
-            return Convert.ToInt64(employeeId);
+            var id = Convert.ToInt64(employeeId);
+            if (request.PortalId.HasValue)
+            {
+                await using var assignment = new SqlCommand("""
+                    INSERT INTO dbo.officer_group_assignment
+                        (officer_id, portal_id, user_type_row_id, is_active, created_at)
+                    VALUES (@employeeId, @portalId, @userTypeId, 1, SYSUTCDATETIME());
+                    """, connection, transaction);
+                AddNullableInt64(assignment, "@employeeId", id);
+                AddNullableInt64(assignment, "@portalId", request.PortalId);
+                AddNullableInt64(assignment, "@userTypeId", request.UserTypeId);
+                await assignment.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await transaction.CommitAsync(cancellationToken);
+            return id;
     }
 
     private static void AddNullableText(SqlCommand command, string name, string? value)

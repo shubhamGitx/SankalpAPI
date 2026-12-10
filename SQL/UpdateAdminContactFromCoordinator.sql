@@ -8,7 +8,7 @@ UPDATE login
 FROM dbo.user_login AS login
 INNER JOIN dbo.admin_scope_assignment AS scope
     ON scope.user_login_id = login.id
-INNER JOIN dbo.nic_officer AS officer
+INNER JOIN dbo.v_employee_officer AS officer
     ON officer.officer_id = scope.coordinator_officer_id
 WHERE scope.admin_role IN ('GROUP_ADMIN', 'SUBGROUP_ADMIN')
   AND scope.is_active = 1

@@ -10,7 +10,6 @@ public sealed class CreateEmployeeRequest
     public string? EmpName { get; set; }
     public string? MobileNumber { get; set; }
     public string? EmailId { get; set; }
-    public string? UserRole { get; set; }
     public string? UserLevel { get; set; }
     public string? DistCode { get; set; }
     public string? BlockCode { get; set; }

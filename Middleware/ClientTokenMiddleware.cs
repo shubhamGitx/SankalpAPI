@@ -132,8 +132,14 @@ namespace SankalpAPI.Middleware
                 return;
             }
             if (managedAccount && !scopes.Any(s => s.Role == "SUPER_ADMIN") &&
+                !(HttpMethods.IsPost(context.Request.Method) &&
+                  string.Equals(context.Request.Path.Value?.TrimEnd('/'), "/api/EmployeeList", StringComparison.OrdinalIgnoreCase)) &&
                 !context.Request.Path.StartsWithSegments("/api/Group", StringComparison.OrdinalIgnoreCase) &&
                 !context.Request.Path.StartsWithSegments("/api/admin-hierarchy", StringComparison.OrdinalIgnoreCase) &&
+                !context.Request.Path.StartsWithSegments("/api/UserCategory", StringComparison.OrdinalIgnoreCase) &&
+                !context.Request.Path.StartsWithSegments("/api/UserLevel", StringComparison.OrdinalIgnoreCase) &&
+                !context.Request.Path.StartsWithSegments("/api/EmployeeLocation", StringComparison.OrdinalIgnoreCase) &&
+                !context.Request.Path.StartsWithSegments("/api/Designation", StringComparison.OrdinalIgnoreCase) &&
                 !context.Request.Path.StartsWithSegments("/api/Officers/coordinators", StringComparison.OrdinalIgnoreCase) &&
                 !context.Request.Path.StartsWithSegments("/api/MessageCampaign", StringComparison.OrdinalIgnoreCase) &&
                 !context.Request.Path.StartsWithSegments("/api/Message", StringComparison.OrdinalIgnoreCase))

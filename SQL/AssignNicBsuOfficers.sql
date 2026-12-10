@@ -26,7 +26,7 @@ BEGIN TRANSACTION;
 INSERT INTO dbo.officer_group_assignment
     (officer_id, portal_id, user_type_row_id)
 SELECT o.officer_id, 5, @nic_officers_user_type_id
-FROM dbo.nic_officer AS o
+FROM dbo.v_employee_officer AS o
 WHERE UPPER(LTRIM(RTRIM(o.[type]))) = 'NICBSU'
   AND UPPER(LTRIM(RTRIM(o.isActive))) = 'Y'
   AND NOT EXISTS
@@ -45,7 +45,7 @@ GO
 SELECT a.assignment_id, o.officer_id, o.employee_code, o.officer_name,
        o.[type], p.portal_name, u.User_Type_Name AS subgroup_name, a.is_active
 FROM dbo.officer_group_assignment AS a
-INNER JOIN dbo.nic_officer AS o ON o.officer_id = a.officer_id
+INNER JOIN dbo.v_employee_officer AS o ON o.officer_id = a.officer_id
 INNER JOIN dbo.mst_portal AS p ON p.portal_id = a.portal_id
 INNER JOIN dbo.UserType AS u ON u.User_Type_ID = a.user_type_row_id AND u.Portal_ID = a.portal_id
 WHERE a.portal_id = 5 AND a.user_type_row_id = @nic_officers_user_type_id

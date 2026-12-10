@@ -30,6 +30,7 @@ public sealed class EmployeeListController(EmployeeListService service, ILogger<
             var id = await service.CreateAsync(request, actor!, HttpContext.Connection.RemoteIpAddress?.ToString(), cancellationToken);
             return Ok(new { message = "Employee added.", empId = id });
         }
+        catch (UnauthorizedAccessException) { return Forbid(); }
         catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
         catch (Exception ex)
         {

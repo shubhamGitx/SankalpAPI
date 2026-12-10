@@ -47,7 +47,7 @@ BEGIN
            CONVERT(VARCHAR(30), o.mobile_no) AS mobile_no,
            o.email_address
     FROM dbo.officer_group_assignment AS a
-    INNER JOIN dbo.nic_officer AS o ON o.officer_id = a.officer_id
+    INNER JOIN dbo.v_employee_officer AS o ON o.officer_id = a.officer_id
     WHERE a.portal_id = @portal_id
       AND UPPER(LTRIM(RTRIM(ISNULL(a.is_active, 'Y')))) IN ('Y', '1')
       AND UPPER(LTRIM(RTRIM(ISNULL(o.isActive, 'Y')))) = 'Y'
@@ -77,7 +77,7 @@ BEGIN
         THROW 50206, 'A coordinator is required when creating a subgroup administrator.', 1;
     IF @coordinator_officer_id IS NOT NULL AND NOT EXISTS
        (SELECT 1 FROM dbo.officer_group_assignment a
-        JOIN dbo.nic_officer o ON o.officer_id = a.officer_id
+        JOIN dbo.v_employee_officer o ON o.officer_id = a.officer_id
         WHERE a.portal_id = @portal_id AND a.officer_id = @coordinator_officer_id
           AND UPPER(LTRIM(RTRIM(ISNULL(a.is_active, 'Y')))) IN ('Y', '1')
           AND UPPER(LTRIM(RTRIM(ISNULL(o.isActive, 'Y')))) = 'Y')
@@ -96,7 +96,7 @@ BEGIN
     INSERT INTO dbo.user_login(userid, username, [password], userrole, contactno, islock, ischangepassword, created_date, createdby)
     VALUES (@userid, @username, @password_hash,
             CASE WHEN @admin_role = 'GROUP_ADMIN' THEN 'GADM' ELSE 'SADM' END,
-            (SELECT mobile_no FROM dbo.nic_officer WHERE officer_id = @coordinator_officer_id),
+            (SELECT mobile_no FROM dbo.v_employee_officer WHERE officer_id = @coordinator_officer_id),
             'N', 'N', GETUTCDATE(), @actor);
     DECLARE @new_id INT = SCOPE_IDENTITY();
     INSERT INTO dbo.admin_scope_assignment(user_login_id, admin_role, portal_id, user_type_row_id, coordinator_officer_id, created_by)

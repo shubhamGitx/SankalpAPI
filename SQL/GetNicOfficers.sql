@@ -17,7 +17,7 @@ BEGIN
                COALESCE(CONVERT(varchar(50), employee_code), '') AS ec,
                officer_name, designation, place_of_posting,
                CONVERT(varchar(30), mobile_no) AS mobile_no, email_address
-        FROM dbo.nic_officer
+        FROM dbo.v_employee_officer
         ORDER BY officer_name, officer_id;
     END
 END;
